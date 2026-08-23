@@ -1,9 +1,13 @@
 import SwiftUI
 
+/// The menu-bar "nothing loaded yet" picker: search, pick, load. Everything else that
+/// accumulated here while building/proving the engine (M1's capture-to-file demo, M2's
+/// standalone audition button) has been stripped — this view now only does what the real
+/// menu-bar flow needs.
 struct PluginPickerView: View {
-    @State private var player = PluginAuditionPlayer()
-    @State private var liveEngine = LiveEffectHost()
-    @State private var pluginWindowController = PluginWindowController()
+    let coordinator: AppCoordinator
+    let onLoaded: () -> Void
+
     @State private var query = ""
     @State private var selectedID: DiscoveredAudioUnit.ID?
 
@@ -22,7 +26,7 @@ struct PluginPickerView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("M2: discovered \(allUnits.count) AU effect(s).")
+            Text("\(allUnits.count) AU effect(s) installed.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
@@ -37,74 +41,23 @@ struct PluginPickerView: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            .frame(height: 160)
+            .frame(height: 240)
 
-            HStack {
-                Button(player.isPlaying ? "Playing…" : "Test Selected Plugin") {
-                    if let selected {
-                        player.play(selected)
-                    }
-                }
-                .disabled(selected == nil || player.isPlaying)
-
-                if player.isPlaying {
-                    Button("Stop") { player.stop() }
-                }
+            Button("Load Plugin") {
+                guard let selected else { return }
+                coordinator.loadPlugin(selected)
+                onLoaded()
             }
+            .disabled(selected == nil)
+            .keyboardShortcut(.defaultAction)
 
-            if let error = player.errorMessage {
+            if let error = coordinator.liveEngine.errorMessage {
                 Text(error)
                     .font(.caption)
                     .foregroundStyle(.red)
-            }
-
-            Divider()
-
-            Text("M3: process live system audio through the selected plugin.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-
-            HStack {
-                Button(liveEngine.isRunning ? "Stop Live Processing" : "Start Live Processing") {
-                    if liveEngine.isRunning {
-                        // Close the window (releasing its view, which holds a reference to the
-                        // AudioUnit) before stop() disposes that AudioUnit — otherwise the view's
-                        // own deallocation touches already-freed memory, crashing later during
-                        // unrelated cleanup rather than at the obvious point of misuse.
-                        pluginWindowController.close()
-                        liveEngine.stop()
-                    } else if let selected {
-                        liveEngine.start(effect: selected.componentDescription)
-                    }
-                }
-                .disabled(selected == nil && !liveEngine.isRunning)
-
-                if liveEngine.isRunning {
-                    Label("Live", systemImage: "waveform.circle.fill")
-                        .foregroundStyle(.red)
-                        .font(.caption)
-                }
-            }
-
-            if let error = liveEngine.errorMessage {
-                Text(error)
-                    .font(.caption)
-                    .foregroundStyle(.red)
-            }
-
-            if liveEngine.isRunning {
-                Button("Show Plugin UI") {
-                    guard let audioUnit = liveEngine.audioUnit else { return }
-                    let view = PluginUIPresenter.makeView(for: audioUnit)
-                    pluginWindowController.show(view: view, title: selected?.name ?? "Plugin")
-                }
-                .font(.caption)
             }
         }
-        .frame(width: 420)
+        .padding(16)
+        .frame(width: 420, height: 340)
     }
-}
-
-#Preview {
-    PluginPickerView()
 }

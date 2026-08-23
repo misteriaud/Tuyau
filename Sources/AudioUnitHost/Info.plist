@@ -20,6 +20,8 @@
 	<string>1</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.music</string>
+	<key>LSUIElement</key>
+	<true/>
 	<key>NSAudioCaptureUsageDescription</key>
 	<string>AudioUnitHost captures system audio so it can be processed live through the selected Audio Unit plugin.</string>
 	<key>NSHumanReadableCopyright</key>

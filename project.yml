@@ -15,6 +15,7 @@ targets:
         NSAudioCaptureUsageDescription: "AudioUnitHost captures system audio so it can be processed live through the selected Audio Unit plugin."
         LSApplicationCategoryType: public.app-category.music
         NSHumanReadableCopyright: ""
+        LSUIElement: true
     settings:
       base:
         MARKETING_VERSION: "0.1"
