@@ -43,7 +43,10 @@ final class LiveEffectHost: @unchecked Sendable {
     private var tapID: AudioObjectID = .unknown
     private var aggregateDeviceID: AudioObjectID = .unknown
     private var deviceProcID: AudioDeviceIOProcID?
-    private var audioUnit: AudioUnit?
+    /// Exposed so a plugin UI window can be shown for whatever's currently hosted (see
+    /// PluginUIPresenter) — the same AudioUnit instance doing the live processing, not a
+    /// separate one, so tweaking a control there audibly affects what's playing immediately.
+    private(set) var audioUnit: AudioUnit?
 
     /// Non-interleaved scratch buffers the AU renders into/reads from — AVFoundation/AudioUnit's
     /// conventional format, whereas the tap's own format is interleaved (confirmed empirically),

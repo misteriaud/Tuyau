@@ -3,6 +3,7 @@ import SwiftUI
 struct PluginPickerView: View {
     @State private var player = PluginAuditionPlayer()
     @State private var liveEngine = LiveEffectHost()
+    @State private var pluginWindowController = PluginWindowController()
     @State private var query = ""
     @State private var selectedID: DiscoveredAudioUnit.ID?
 
@@ -67,6 +68,7 @@ struct PluginPickerView: View {
                 Button(liveEngine.isRunning ? "Stop Live Processing" : "Start Live Processing") {
                     if liveEngine.isRunning {
                         liveEngine.stop()
+                        pluginWindowController.close()
                     } else if let selected {
                         liveEngine.start(effect: selected.componentDescription)
                     }
@@ -84,6 +86,15 @@ struct PluginPickerView: View {
                 Text(error)
                     .font(.caption)
                     .foregroundStyle(.red)
+            }
+
+            if liveEngine.isRunning {
+                Button("Show Plugin UI") {
+                    guard let audioUnit = liveEngine.audioUnit else { return }
+                    let view = PluginUIPresenter.makeView(for: audioUnit)
+                    pluginWindowController.show(view: view, title: selected?.name ?? "Plugin")
+                }
+                .font(.caption)
             }
         }
         .frame(width: 420)
