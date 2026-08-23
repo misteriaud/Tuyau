@@ -5,11 +5,17 @@ import AppKit
 @MainActor
 final class PluginWindowController: NSObject, NSWindowDelegate {
     private var window: NSWindow?
+    /// Some plugins (e.g. ValhallaFutureVerb) resize their own view at runtime — in response to a
+    /// preset change, an expandable panel, etc. — after the window has already been sized for
+    /// their original frame. Observing frameDidChange and following it is how real hosts keep the
+    /// window matching the plugin's actual content instead of leaving stale blank space.
+    private weak var observedView: NSView?
 
     var isShowing: Bool { window != nil }
 
     func show(view: NSView, title: String) {
         let size = naturalSize(of: view)
+        observeFrameChanges(of: view)
 
         if let window {
             window.contentView = view
@@ -21,7 +27,8 @@ final class PluginWindowController: NSObject, NSWindowDelegate {
 
         // Not .resizable: plugin UIs (custom or the generic fallback) come with a fixed size
         // they set themselves, not a layout that makes sense to stretch — matching how plugin
-        // windows behave in real hosts.
+        // windows behave in real hosts. (They can still resize themselves; see the frame
+        // observer above — this just blocks the user from dragging the window's edges.)
         let newWindow = NSWindow(
             contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.titled, .closable],
@@ -56,12 +63,37 @@ final class PluginWindowController: NSObject, NSWindowDelegate {
         return NSSize(width: 480, height: 320)
     }
 
+    private func observeFrameChanges(of view: NSView) {
+        stopObservingFrameChanges()
+        view.postsFrameChangedNotifications = true
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(viewFrameDidChange(_:)),
+            name: NSView.frameDidChangeNotification,
+            object: view
+        )
+        observedView = view
+    }
+
+    private func stopObservingFrameChanges() {
+        guard let observedView else { return }
+        NotificationCenter.default.removeObserver(self, name: NSView.frameDidChangeNotification, object: observedView)
+        self.observedView = nil
+    }
+
+    @objc private func viewFrameDidChange(_ notification: Notification) {
+        guard let view = notification.object as? NSView else { return }
+        window?.setContentSize(view.frame.size)
+    }
+
     func close() {
+        stopObservingFrameChanges()
         window?.close()
         window = nil
     }
 
     func windowWillClose(_ notification: Notification) {
+        stopObservingFrameChanges()
         window = nil
     }
 }
