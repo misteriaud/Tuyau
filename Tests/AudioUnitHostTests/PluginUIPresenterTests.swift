@@ -55,7 +55,7 @@ final class PluginUIPresenterTests: XCTestCase {
         defer { AudioComponentInstanceDispose(unit) }
 
         let view = PluginUIPresenter.makeView(for: unit)
-        print("PluginUIPresenter.makeView(for: AUDelay) returned: \(type(of: view))")
+        print("PluginUIPresenter.makeView(for: AUDelay) returned: \(type(of: view)), frame: \(view.frame), fittingSize: \(view.fittingSize)")
         XCTAssertFalse(view is AUGenericView, "AUDelay publishes a Cocoa UI (confirmed by the survey above) — expected its custom view, got the generic fallback")
     }
 }

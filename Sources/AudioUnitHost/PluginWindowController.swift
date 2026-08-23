@@ -9,16 +9,15 @@ final class PluginWindowController: NSObject, NSWindowDelegate {
     var isShowing: Bool { window != nil }
 
     func show(view: NSView, title: String) {
+        let size = naturalSize(of: view)
+
         if let window {
             window.contentView = view
             window.title = title
+            window.setContentSize(size)
             window.makeKeyAndOrderFront(nil)
             return
         }
-
-        let size = view.fittingSize.width > 0 && view.fittingSize.height > 0
-            ? view.fittingSize
-            : NSSize(width: 480, height: 320)
 
         let newWindow = NSWindow(
             contentRect: NSRect(origin: .zero, size: size),
@@ -38,6 +37,20 @@ final class PluginWindowController: NSObject, NSWindowDelegate {
         newWindow.isReleasedWhenClosed = false
         newWindow.makeKeyAndOrderFront(nil)
         window = newWindow
+    }
+
+    /// Custom AU plugin views conventionally come with a fixed `frame` size set directly by the
+    /// plugin's own factory (they predate, and mostly don't use, Auto Layout), so that's checked
+    /// first; `fittingSize` (an Auto Layout concept) is what actually has a real value for
+    /// AUGenericView, the fallback path. A fixed default only applies if neither has anything.
+    private func naturalSize(of view: NSView) -> NSSize {
+        if view.frame.width > 0, view.frame.height > 0 {
+            return view.frame.size
+        }
+        if view.fittingSize.width > 0, view.fittingSize.height > 0 {
+            return view.fittingSize
+        }
+        return NSSize(width: 480, height: 320)
     }
 
     func close() {
