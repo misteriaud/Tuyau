@@ -104,6 +104,10 @@ final class LiveProcessingEngine {
         pipelineBox.pipeline?.ringBuffer.diagnostics
     }
 
+    var ringBufferFramesAvailable: Int? {
+        pipelineBox.pipeline?.ringBuffer.framesAvailable
+    }
+
     var pipelineFrameCounts: (input: Int, converted: Int, written: Int)? {
         guard let pipeline = pipelineBox.pipeline else { return nil }
         return (pipeline.totalInputFrames, pipeline.totalConvertedFrames, pipeline.totalWrittenFrames)

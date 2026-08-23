@@ -150,4 +150,50 @@ final class LiveProcessingEngineTests: XCTestCase {
     func testUnderrunsWithLargerBufferFrameSize() throws {
         try measureUnderruns(bufferFrameSize: 4096, label: "4096-frame buffer")
     }
+
+    /// Samples the ring buffer's fill level over a longer window with continuous audio playing,
+    /// to distinguish clock drift (a systematic upward/downward trend in fill level over time —
+    /// the tap and AVAudioEngine's output are two independent Core Audio connections to the same
+    /// device, which can run at very slightly different actual rates) from ordinary scheduling
+    /// jitter (noise around a roughly constant fill level, no trend).
+    func testRingBufferFillLevelTrendOverTime() throws {
+        let engine = LiveProcessingEngine()
+        engine.start(with: auDelay)
+        XCTAssertTrue(engine.isRunning)
+
+        let player = Process()
+        player.executableURL = URL(fileURLWithPath: "/bin/bash")
+        player.arguments = ["-c", "for i in $(seq 1 30); do afplay /System/Library/Sounds/Ping.aiff; done"]
+        try player.run()
+        defer { if player.isRunning { player.terminate() } }
+
+        var samples: [Int] = []
+        for _ in 0..<20 {
+            Thread.sleep(forTimeInterval: 1.0)
+            if let frames = engine.ringBufferFramesAvailable {
+                samples.append(frames)
+            }
+        }
+
+        player.terminate()
+        engine.stop()
+
+        // Simple linear regression slope (frames of fill-level change per second sampled).
+        let n = Double(samples.count)
+        let xs = (0..<samples.count).map(Double.init)
+        let ys = samples.map(Double.init)
+        let xMean = xs.reduce(0, +) / n
+        let yMean = ys.reduce(0, +) / n
+        let numerator = zip(xs, ys).reduce(0.0) { $0 + ($1.0 - xMean) * ($1.1 - yMean) }
+        let denominator = xs.reduce(0.0) { $0 + ($1 - xMean) * ($1 - xMean) }
+        let slope = denominator != 0 ? numerator / denominator : 0
+
+        print("""
+            Ring buffer fill level over ~\(samples.count)s (1 sample/sec): \(samples)
+              linear trend: \(String(format: "%.1f", slope)) frames/sec (\(String(format: "%.3f", slope / 44100 * 1000)) ms/sec)
+              a large, consistent non-zero slope indicates clock drift between the tap's aggregate
+              device and AVAudioEngine's own output connection; noise around a flat line indicates
+              ordinary scheduling jitter instead.
+            """)
+    }
 }
