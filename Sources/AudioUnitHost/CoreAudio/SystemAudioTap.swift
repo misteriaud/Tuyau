@@ -42,7 +42,13 @@ final class SystemAudioTap: @unchecked Sendable {
     ///   hardware so only what the caller does with the captured audio is heard — required for
     ///   live insert processing, or the original plays back alongside (and usually drowns out)
     ///   whatever gets reintroduced after processing.
-    func start(muteBehavior: CATapMuteBehavior = .unmuted, onBuffer: @escaping @Sendable (AVAudioPCMBuffer) -> Void) throws {
+    /// - Parameter bufferFrameSize: IO buffer size in frames, `nil` to leave the system default
+    ///   (typically 512, ~11ms). Larger trades added latency for more scheduling slack per callback.
+    func start(
+        muteBehavior: CATapMuteBehavior = .unmuted,
+        bufferFrameSize: UInt32? = nil,
+        onBuffer: @escaping @Sendable (AVAudioPCMBuffer) -> Void
+    ) throws {
         guard !isRunning else { return }
         errorMessage = nil
         onBufferHandler = onBuffer
@@ -87,6 +93,11 @@ final class SystemAudioTap: @unchecked Sendable {
         err = AudioHardwareCreateAggregateDevice(aggregateDescription as CFDictionary, &newAggregateDeviceID)
         guard err == noErr else { throw "Failed to create aggregate device (status \(err))" }
         aggregateDeviceID = newAggregateDeviceID
+
+        if let bufferFrameSize {
+            try newAggregateDeviceID.setBufferFrameSize(bufferFrameSize)
+        }
+        logger.info("Aggregate device buffer frame size: \((try? newAggregateDeviceID.readBufferFrameSize()) ?? 0)")
 
         guard var mutableStreamDescription = tapStreamDescription,
               let format = AVAudioFormat(streamDescription: &mutableStreamDescription) else {

@@ -49,6 +49,23 @@ extension AudioObjectID {
         try read(kAudioTapPropertyFormat, defaultValue: AudioStreamBasicDescription())
     }
 
+    func readBufferFrameSize() throws -> UInt32 {
+        try read(kAudioDevicePropertyBufferFrameSize, defaultValue: UInt32(0))
+    }
+
+    /// Trades latency for delivery-timing slack: a larger buffer means fewer, larger IO callbacks
+    /// per second, each with more wall-clock time available to complete before the next is due.
+    func setBufferFrameSize(_ frames: UInt32) throws {
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyBufferFrameSize,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var value = frames
+        let err = AudioObjectSetPropertyData(self, &address, 0, nil, UInt32(MemoryLayout<UInt32>.size), &value)
+        guard err == noErr else { throw "Failed to set buffer frame size to \(frames) (status \(err))" }
+    }
+
     private func readString(_ selector: AudioObjectPropertySelector) throws -> String {
         try read(selector, defaultValue: "" as CFString) as String
     }

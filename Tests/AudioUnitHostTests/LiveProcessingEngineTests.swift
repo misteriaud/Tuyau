@@ -91,10 +91,13 @@ final class LiveProcessingEngineTests: XCTestCase {
     /// Measures actual ring-buffer underruns with real audio flowing through the tap, to answer
     /// "is the buffer big enough" with data instead of guessing. `say` gives ~4s of real,
     /// continuous system audio for the tap to capture — closer to what a user hears than silence.
-    func testUnderrunsWithRealAudioPlaying() throws {
+    /// Returns the underrun fraction (0...1) so callers can compare across buffer sizes.
+    @discardableResult
+    private func measureUnderruns(bufferFrameSize: UInt32?, label: String) throws -> Double {
         let engine = LiveProcessingEngine()
-        engine.start(with: auDelay)
-        XCTAssertTrue(engine.isRunning)
+        engine.start(with: auDelay, bufferFrameSize: bufferFrameSize)
+        XCTAssertTrue(engine.isRunning, "\(label): engine should start")
+        XCTAssertNil(engine.errorMessage, "\(label): \(engine.errorMessage ?? "")")
 
         let sayProcess = Process()
         sayProcess.executableURL = URL(fileURLWithPath: "/usr/bin/say")
@@ -116,8 +119,10 @@ final class LiveProcessingEngineTests: XCTestCase {
         let underrunMs = Double(d.underrunFrameCount) / 48.0 // 48 frames/ms at 48kHz
         let wallSpan = t.last.timeIntervalSince(t.first)
         let expectedFramesForSpan = wallSpan * 48000
+        let underrunFraction = expectedFramesForSpan > 0 ? Double(d.underrunFrameCount) / expectedFramesForSpan : 0
         print("""
-            Ring buffer diagnostics over the `say` run:
+            [\(label)] Ring buffer diagnostics over the `say` run:
+              requested buffer frame size: \(bufferFrameSize.map(String.init) ?? "default")
               underrun calls: \(d.underrunCallCount)
               underrun frames: \(d.underrunFrameCount) (~\(String(format: "%.1f", underrunMs)) ms of silence-filled audio)
               overflow frames: \(d.overflowFrameCount)
@@ -131,11 +136,18 @@ final class LiveProcessingEngineTests: XCTestCase {
               expected frames for that span @48kHz: \(Int(expectedFramesForSpan))
               actual input frames: \(f.input) (\(String(format: "%.1f", 100 * Double(f.input) / expectedFramesForSpan))% of expected)
               avg frames/callback: \(f.input / max(t.count, 1))
+              underrun fraction: \(String(format: "%.1f", underrunFraction * 100))%
             """)
 
-        // Not a strict pass/fail gate (some underrun during the very first render callback, before
-        // the tap has delivered anything, is expected and inaudible) — this is here to print the
-        // real measurement above; a large number is the actionable signal, not this assertion.
-        XCTAssertLessThan(d.overflowFrameCount, 48_000, "buffer should never be overflowing by more than ~1s of frames")
+        XCTAssertLessThan(d.overflowFrameCount, 48_000, "\(label): buffer should never be overflowing by more than ~1s of frames")
+        return underrunFraction
+    }
+
+    func testUnderrunsWithRealAudioPlaying() throws {
+        try measureUnderruns(bufferFrameSize: nil, label: "default buffer size")
+    }
+
+    func testUnderrunsWithLargerBufferFrameSize() throws {
+        try measureUnderruns(bufferFrameSize: 4096, label: "4096-frame buffer")
     }
 }
