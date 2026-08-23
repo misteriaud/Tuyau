@@ -6,8 +6,15 @@ import OSLog
 /// Captures the full system audio mix (macOS 14.2+ Core Audio process tap API),
 /// excluding this process's own output so playing the captured/processed audio
 /// back through the system output doesn't feed into the next capture cycle.
+///
+/// Delivers buffers via `AudioDeviceCreateIOProcID` (a raw C callback running directly on Core
+/// Audio's own dedicated real-time thread), not `AudioDeviceCreateIOProcIDWithBlock` (which
+/// dispatches onto a plain `DispatchQueue`). Measured under real load: the DispatchQueue variant
+/// only delivered ~60-75% of expected frames, since GCD scheduling isn't real-time-guaranteed and
+/// Core Audio drops frames it can't hand off promptly rather than buffering them — audible as the
+/// jitter/dropout artifacts this was built to fix.
 @Observable
-final class SystemAudioTap {
+final class SystemAudioTap: @unchecked Sendable {
 
     private let logger = Logger(subsystem: "AudioUnitHost", category: "SystemAudioTap")
 
@@ -20,10 +27,14 @@ final class SystemAudioTap {
     private var deviceProcID: AudioDeviceIOProcID?
     private var tapStreamDescription: AudioStreamBasicDescription?
 
-    private let ioQueue = DispatchQueue(label: "AudioUnitHost.SystemAudioTap.io", qos: .userInitiated)
+    /// Read on Core Audio's real-time IO thread by `systemAudioTapIOProc` below via the
+    /// `inClientData` opaque pointer — set before `AudioDeviceStart` and cleared in `stop()`,
+    /// both on whatever thread the caller uses (setup/teardown, not the hot path).
+    fileprivate var onBufferHandler: (@Sendable (AVAudioPCMBuffer) -> Void)?
+    fileprivate var renderFormat: AVAudioFormat?
 
     /// Sets up the tap + aggregate device and starts pulling audio, invoking `onBuffer` for
-    /// every buffer delivered on the IO queue. Throws if any step of setup fails.
+    /// every buffer delivered on Core Audio's real-time IO thread. Throws if any step of setup fails.
     ///
     /// - Parameter muteBehavior: `.unmuted` (the default) lets the tapped audio keep playing
     ///   through the hardware in addition to being captured — appropriate for recording, since it
@@ -34,6 +45,7 @@ final class SystemAudioTap {
     func start(muteBehavior: CATapMuteBehavior = .unmuted, onBuffer: @escaping @Sendable (AVAudioPCMBuffer) -> Void) throws {
         guard !isRunning else { return }
         errorMessage = nil
+        onBufferHandler = onBuffer
 
         let ownProcessObjectID = try AudioObjectID.translatePIDToProcessObject(pid: ProcessInfo.processInfo.processIdentifier)
 
@@ -81,13 +93,10 @@ final class SystemAudioTap {
             throw "Failed to build AVAudioFormat from tap stream description"
         }
         self.format = format
+        renderFormat = format
 
         var newDeviceProcID: AudioDeviceIOProcID?
-        err = AudioDeviceCreateIOProcIDWithBlock(&newDeviceProcID, aggregateDeviceID, ioQueue) { [weak self] _, inputData, _, _, _ in
-            guard let self else { return }
-            guard let buffer = AVAudioPCMBuffer(pcmFormat: format, bufferListNoCopy: inputData, deallocator: nil) else { return }
-            onBuffer(buffer)
-        }
+        err = AudioDeviceCreateIOProcID(aggregateDeviceID, systemAudioTapIOProc, Unmanaged.passUnretained(self).toOpaque(), &newDeviceProcID)
         guard err == noErr, let procID = newDeviceProcID else { throw "Failed to create device IO proc (status \(err))" }
         deviceProcID = procID
 
@@ -121,8 +130,30 @@ final class SystemAudioTap {
             tapID = .unknown
         }
 
+        onBufferHandler = nil
+        renderFormat = nil
         format = nil
     }
 
     deinit { stop() }
+}
+
+/// Raw Core Audio IO proc: runs directly on Core Audio's dedicated real-time thread. Must be a
+/// context-free C function (no captures) — state reaches it only via `inClientData`.
+private func systemAudioTapIOProc(
+    inDevice: AudioObjectID,
+    inNow: UnsafePointer<AudioTimeStamp>,
+    inInputData: UnsafePointer<AudioBufferList>,
+    inInputTime: UnsafePointer<AudioTimeStamp>,
+    outOutputData: UnsafeMutablePointer<AudioBufferList>,
+    inOutputTime: UnsafePointer<AudioTimeStamp>,
+    inClientData: UnsafeMutableRawPointer?
+) -> OSStatus {
+    guard let inClientData else { return noErr }
+    let tap = Unmanaged<SystemAudioTap>.fromOpaque(inClientData).takeUnretainedValue()
+    guard let format = tap.renderFormat,
+          let buffer = AVAudioPCMBuffer(pcmFormat: format, bufferListNoCopy: inInputData, deallocator: nil)
+    else { return noErr }
+    tap.onBufferHandler?(buffer)
+    return noErr
 }

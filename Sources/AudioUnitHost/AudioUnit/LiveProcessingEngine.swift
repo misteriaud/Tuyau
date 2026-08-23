@@ -14,6 +14,14 @@ private final class LiveProcessingPipeline: @unchecked Sendable {
     private var conversionBuffer: AVAudioPCMBuffer?
     private let logger = Logger(subsystem: "AudioUnitHost", category: "LiveProcessingPipeline")
 
+    /// Diagnostics only touched from the IO queue (single writer), so no lock needed.
+    private(set) var totalInputFrames = 0
+    private(set) var totalConvertedFrames = 0
+    private(set) var totalWrittenFrames = 0
+    private(set) var callbackCount = 0
+    private(set) var firstCallbackTime: Date?
+    private(set) var lastCallbackTime: Date?
+
     init(engineFormat: AVAudioFormat, converter: AVAudioConverter?, ringBufferCapacity: Int) {
         self.engineFormat = engineFormat
         self.converter = converter
@@ -22,9 +30,17 @@ private final class LiveProcessingPipeline: @unchecked Sendable {
 
     /// Called on the tap's IO queue for every captured chunk.
     func handleTapBuffer(_ buffer: AVAudioPCMBuffer) {
+        let now = Date()
+        if firstCallbackTime == nil { firstCallbackTime = now }
+        lastCallbackTime = now
+        callbackCount += 1
+
+        totalInputFrames += Int(buffer.frameLength)
         guard let converted = convert(buffer) else { return }
+        totalConvertedFrames += Int(converted.frameLength)
         guard let channelData = converted.floatChannelData else { return }
-        ringBuffer.write(channelData, frameCount: Int(converted.frameLength))
+        let written = ringBuffer.write(channelData, frameCount: Int(converted.frameLength))
+        totalWrittenFrames += written
     }
 
     private func convert(_ buffer: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
@@ -83,6 +99,23 @@ final class LiveProcessingEngine {
 
     private(set) var isRunning = false
     private(set) var errorMessage: String?
+
+    var ringBufferDiagnostics: AudioRingBuffer.Diagnostics? {
+        pipelineBox.pipeline?.ringBuffer.diagnostics
+    }
+
+    var pipelineFrameCounts: (input: Int, converted: Int, written: Int)? {
+        guard let pipeline = pipelineBox.pipeline else { return nil }
+        return (pipeline.totalInputFrames, pipeline.totalConvertedFrames, pipeline.totalWrittenFrames)
+    }
+
+    var pipelineCallbackTiming: (count: Int, first: Date, last: Date)? {
+        guard let pipeline = pipelineBox.pipeline,
+              let first = pipeline.firstCallbackTime,
+              let last = pipeline.lastCallbackTime
+        else { return nil }
+        return (pipeline.callbackCount, first, last)
+    }
 
     func start(with unit: DiscoveredAudioUnit) {
         stop()

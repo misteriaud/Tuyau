@@ -12,6 +12,9 @@ final class AudioRingBuffer: @unchecked Sendable {
     private var readIndex = 0
     private var writeIndex = 0
     private var count = 0
+    private var underrunCallCount = 0
+    private var underrunFrameCount = 0
+    private var overflowFrameCount = 0
 
     init(channelCount: Int, capacity: Int) {
         self.capacity = capacity
@@ -26,6 +29,7 @@ final class AudioRingBuffer: @unchecked Sendable {
         defer { os_unfair_lock_unlock(&lock) }
 
         let framesToWrite = min(frameCount, capacity - count)
+        overflowFrameCount += frameCount - framesToWrite
         guard framesToWrite > 0 else { return 0 }
 
         for channel in 0..<channels.count {
@@ -47,6 +51,10 @@ final class AudioRingBuffer: @unchecked Sendable {
         defer { os_unfair_lock_unlock(&lock) }
 
         let framesToRead = min(frameCount, count)
+        if framesToRead < frameCount {
+            underrunCallCount += 1
+            underrunFrameCount += frameCount - framesToRead
+        }
 
         for channel in 0..<channels.count {
             let dest = destination[channel]
@@ -66,5 +74,24 @@ final class AudioRingBuffer: @unchecked Sendable {
         os_unfair_lock_lock(&lock)
         defer { os_unfair_lock_unlock(&lock) }
         return count
+    }
+
+    struct Diagnostics {
+        /// How many `read()` calls came up short (the render thread asked for more than was buffered).
+        let underrunCallCount: Int
+        /// Total frames that had to be zero-filled across all underruns — the audible measure.
+        let underrunFrameCount: Int
+        /// Total frames dropped because the buffer was full (writer outrunning reader — rare, unlike underrun).
+        let overflowFrameCount: Int
+    }
+
+    var diagnostics: Diagnostics {
+        os_unfair_lock_lock(&lock)
+        defer { os_unfair_lock_unlock(&lock) }
+        return Diagnostics(
+            underrunCallCount: underrunCallCount,
+            underrunFrameCount: underrunFrameCount,
+            overflowFrameCount: overflowFrameCount
+        )
     }
 }
