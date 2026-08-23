@@ -23,6 +23,22 @@ final class LiveEffectHost: @unchecked Sendable {
     /// read from tests/diagnostics after stopping.
     private(set) var renderCallCount = 0
     private(set) var renderErrorCount = 0
+    /// Peak sample magnitude actually observed at each stage — the direct answer to "is there
+    /// real, non-silent audio here", as opposed to just "did the call return noErr".
+    private(set) var maxInputPeak: Float = 0
+    private(set) var maxAUOutputPeak: Float = 0
+    private(set) var maxWrittenOutputPeak: Float = 0
+    /// Setter needs to be reachable from the free-function IOProc below (same file, outside the
+    /// class), hence fileprivate rather than private.
+    fileprivate(set) var maxRawTapPeak: Float = 0
+    fileprivate(set) var inputCallbackInvocationCount = 0
+    /// Must strictly increase call to call, by frameCount each time — AudioUnitRender uses this
+    /// to detect a genuinely new render pass. Left at a constant/default value, the AU we're
+    /// hosting only pulled fresh input once (confirmed via inputCallbackInvocationCount) and
+    /// silently reused/cached whatever it had after that, producing convincing-looking but silent
+    /// output (noErr, no crash, just nothing in the buffer) from the second call onward.
+    private var renderSampleTime: Float64 = 0
+    private var loggedOutputLayout = false
 
     private var tapID: AudioObjectID = .unknown
     private var aggregateDeviceID: AudioObjectID = .unknown
@@ -46,6 +62,15 @@ final class LiveEffectHost: @unchecked Sendable {
     func start(effect componentDescription: AudioComponentDescription, bufferFrameSize: UInt32 = 4096) {
         guard !isRunning else { return }
         errorMessage = nil
+        renderCallCount = 0
+        renderErrorCount = 0
+        maxInputPeak = 0
+        maxAUOutputPeak = 0
+        maxWrittenOutputPeak = 0
+        maxRawTapPeak = 0
+        inputCallbackInvocationCount = 0
+        renderSampleTime = 0
+        loggedOutputLayout = false
 
         do {
             try startOrThrow(effect: componentDescription, bufferFrameSize: bufferFrameSize)
@@ -177,6 +202,13 @@ final class LiveEffectHost: @unchecked Sendable {
         renderCallCount += 1
         guard let audioUnit, let auOutputBuffers else { return noErr }
 
+        if !loggedOutputLayout {
+            loggedOutputLayout = true
+            let out = UnsafeMutableAudioBufferListPointer(outOutputData)
+            let description = out.map { "channels=\($0.mNumberChannels) bytes=\($0.mDataByteSize)" }.joined(separator: ", ")
+            logger.info("outOutputData layout: \(out.count) buffer(s): [\(description, privacy: .public)]")
+        }
+
         for i in 0..<auOutputBuffers.count {
             auOutputBuffers[i].mDataByteSize = frameCount * UInt32(MemoryLayout<Float>.size)
         }
@@ -184,11 +216,22 @@ final class LiveEffectHost: @unchecked Sendable {
         var flags = AudioUnitRenderActionFlags()
         var timeStamp = AudioTimeStamp()
         timeStamp.mFlags = .sampleTimeValid
+        timeStamp.mSampleTime = renderSampleTime
+        renderSampleTime += Float64(frameCount)
         let status = AudioUnitRender(audioUnit, &flags, &timeStamp, 0, frameCount, auOutputBuffers.unsafeMutablePointer)
         guard status == noErr else {
             renderErrorCount += 1
             return status
         }
+
+        var auOutputPeak: Float = 0
+        for channel in 0..<auOutputBuffers.count {
+            guard let src = auOutputBuffers[channel].mData?.assumingMemoryBound(to: Float.self) else { continue }
+            for frame in 0..<Int(frameCount) {
+                auOutputPeak = max(auOutputPeak, abs(src[frame]))
+            }
+        }
+        maxAUOutputPeak = max(maxAUOutputPeak, auOutputPeak)
 
         // Re-interleave the AU's non-interleaved output into outOutputData's interleaved layout.
         let out = UnsafeMutableAudioBufferListPointer(outOutputData)
@@ -200,10 +243,17 @@ final class LiveEffectHost: @unchecked Sendable {
                 dst[frame * channelCount + channel] = src[frame]
             }
         }
+
+        var writtenPeak: Float = 0
+        for i in 0..<(Int(frameCount) * channelCount) {
+            writtenPeak = max(writtenPeak, abs(dst[i]))
+        }
+        maxWrittenOutputPeak = max(maxWrittenOutputPeak, writtenPeak)
         return noErr
     }
 
     fileprivate func supplyInput(frameCount: UInt32, into ioData: UnsafeMutablePointer<AudioBufferList>) {
+        inputCallbackInvocationCount += 1
         guard let pendingInput, let auInputBuffers else { return }
         let src = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: pendingInput))
         guard let srcData = src[0].mData?.assumingMemoryBound(to: Float.self) else { return }
@@ -211,12 +261,16 @@ final class LiveEffectHost: @unchecked Sendable {
 
         // Deinterleave the tap's captured buffer into per-channel scratch storage, then hand
         // that to whatever buffer list the AU actually provided in `ioData`.
+        var inputPeak: Float = 0
         for channel in 0..<channelCount {
             guard let scratch = auInputBuffers[channel].mData?.assumingMemoryBound(to: Float.self) else { continue }
             for frame in 0..<Int(frameCount) {
-                scratch[frame] = srcData[frame * channelCount + channel]
+                let sample = srcData[frame * channelCount + channel]
+                scratch[frame] = sample
+                inputPeak = max(inputPeak, abs(sample))
             }
         }
+        maxInputPeak = max(maxInputPeak, inputPeak)
 
         let dst = UnsafeMutableAudioBufferListPointer(ioData)
         for channel in 0..<min(channelCount, dst.count) {
@@ -310,6 +364,15 @@ private func liveEffectHostIOProc(
     guard bytesPerFrame > 0 else { return noErr }
     let frameCount = inInputData.pointee.mBuffers.mDataByteSize / bytesPerFrame
     guard frameCount > 0 else { return noErr }
+
+    // Raw peak straight off inInputData, before any of our own deinterleave/AU-hosting code
+    // touches it — isolates "the tap captured silence" from "our relay code lost the audio".
+    if let raw = inInputData.pointee.mBuffers.mData?.assumingMemoryBound(to: Float.self) {
+        let sampleCount = Int(inInputData.pointee.mBuffers.mDataByteSize) / MemoryLayout<Float>.size
+        var rawPeak: Float = 0
+        for i in 0..<sampleCount { rawPeak = max(rawPeak, abs(raw[i])) }
+        host.maxRawTapPeak = max(host.maxRawTapPeak, rawPeak)
+    }
 
     host.pendingInput = inInputData
     let status = host.render(frameCount: frameCount, into: outOutputData)

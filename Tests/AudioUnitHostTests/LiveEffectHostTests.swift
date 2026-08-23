@@ -29,6 +29,14 @@ final class LiveEffectHostTests: XCTestCase {
         XCTAssertNil(host.errorMessage, host.errorMessage ?? "")
         XCTAssertTrue(host.isRunning)
 
+        // Without something actually playing, a genuinely silent system doesn't drive the
+        // aggregate device's IOProc at all (0 callbacks observed) — not what this test means to
+        // check, so give the tap real content the same way the other real-audio tests do.
+        let soundProcess = Process()
+        soundProcess.executableURL = URL(fileURLWithPath: "/usr/bin/afplay")
+        soundProcess.arguments = ["/System/Library/Sounds/Ping.aiff"]
+        try? soundProcess.run()
+
         let ranForAWhile = expectation(description: "process for a bit without crashing")
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { ranForAWhile.fulfill() }
         wait(for: [ranForAWhile], timeout: 5)
@@ -111,10 +119,24 @@ final class LiveEffectHostTests: XCTestCase {
 
         let calls = host.renderCallCount
         let errors = host.renderErrorCount
+        let rawTapPeak = host.maxRawTapPeak
+        let inputCallbackCount = host.inputCallbackInvocationCount
+        let inputPeak = host.maxInputPeak
+        let auOutputPeak = host.maxAUOutputPeak
+        let writtenPeak = host.maxWrittenOutputPeak
         host.stop()
 
-        print("LiveEffectHost render calls: \(calls), errors: \(errors)")
+        print("""
+            LiveEffectHost render calls: \(calls), errors: \(errors)
+              max raw tap peak (inInputData, before any of our code touches it): \(rawTapPeak)
+              input callback invocation count: \(inputCallbackCount)
+              max input peak (after deinterleave, AU's actual input):            \(inputPeak)
+              max AU output peak (post-AudioUnitRender):                        \(auOutputPeak)
+              max written output peak (post-reinterleave, -> outOutputData):     \(writtenPeak)
+            """)
         XCTAssertGreaterThan(calls, 0)
         XCTAssertEqual(errors, 0, "AudioUnitRender reported errors during real audio playback")
+        XCTAssertGreaterThan(rawTapPeak, 0, "Tap should have captured real (non-silent) audio from `say`")
+        XCTAssertGreaterThan(writtenPeak, 0, "Real audio should have ended up in outOutputData, not silence")
     }
 }
