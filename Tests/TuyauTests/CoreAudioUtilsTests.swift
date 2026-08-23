@@ -1,6 +1,6 @@
 import XCTest
 import AudioToolbox
-@testable import AudioUnitHost
+@testable import Tuyau
 
 final class CoreAudioUtilsTests: XCTestCase {
     func testUnknownObjectIDIsInvalid() {

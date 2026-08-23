@@ -1,7 +1,7 @@
 import SwiftUI
 
 @main
-struct AudioUnitHostApp: App {
+struct TuyauApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     /// No window scene of our own — MenuBarController/PickerWindowController/PluginWindowController

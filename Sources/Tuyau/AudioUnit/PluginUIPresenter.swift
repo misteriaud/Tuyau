@@ -24,7 +24,7 @@ import OSLog
 /// fallback here and as the M4 baseline while custom-view loading was being built.
 @MainActor
 enum PluginUIPresenter {
-    private static let logger = Logger(subsystem: "AudioUnitHost", category: "PluginUIPresenter")
+    private static let logger = Logger(subsystem: "Tuyau", category: "PluginUIPresenter")
 
     static func makeView(for audioUnit: AudioUnit, preferredSize: NSSize = NSSize(width: 480, height: 320)) -> NSView {
         if let customView = makeCocoaUIView(for: audioUnit, preferredSize: preferredSize) {

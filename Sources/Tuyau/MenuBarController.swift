@@ -18,7 +18,7 @@ final class MenuBarController: NSObject {
         super.init()
 
         if let button = statusItem.button {
-            button.image = NSImage(systemSymbolName: "waveform", accessibilityDescription: "AudioUnitHost")
+            button.image = NSImage(systemSymbolName: "waveform", accessibilityDescription: "Tuyau")
             button.target = self
             button.action = #selector(statusItemClicked)
             // NSStatusBarButton only sends on left-click by default.
@@ -31,13 +31,12 @@ final class MenuBarController: NSObject {
 
         if event.type == .rightMouseUp {
             showContextMenu()
+        } else if coordinator.loadedPlugin != nil {
+            // Same toggle the "toggle plugin window" keyboard shortcut uses.
+            coordinator.toggleShowHidePluginWindow()
         } else {
             NSApp.activate(ignoringOtherApps: true)
-            if coordinator.loadedPlugin != nil {
-                coordinator.showPluginWindow()
-            } else {
-                showPicker()
-            }
+            showPicker()
         }
     }
 
@@ -55,6 +54,11 @@ final class MenuBarController: NSObject {
         unloadItem.isEnabled = coordinator.loadedPlugin != nil
         menu.addItem(unloadItem)
 
+        let pinItem = NSMenuItem(title: "Pin Plugin Window", action: #selector(togglePinPluginWindow), keyEquivalent: "")
+        pinItem.target = self
+        pinItem.state = coordinator.isPluginWindowPinned ? .on : .off
+        menu.addItem(pinItem)
+
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
 
@@ -67,5 +71,9 @@ final class MenuBarController: NSObject {
 
     @objc private func unloadPlugin() {
         coordinator.unloadPlugin()
+    }
+
+    @objc private func togglePinPluginWindow() {
+        coordinator.toggleIsPluginWindowPinned()
     }
 }

@@ -1,5 +1,5 @@
 import XCTest
-@testable import AudioUnitHost
+@testable import Tuyau
 
 final class PluginSelectionStoreTests: XCTestCase {
     /// Isolated suite so these tests never touch (or depend on) the app's real persisted state.

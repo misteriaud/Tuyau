@@ -4,7 +4,7 @@ import Foundation
 /// (already `"\(type)-\(subtype)-\(manufacturer)"`), matched back against a fresh
 /// `AudioUnitDiscovery.discoverEffects()` on restore rather than storing anything richer.
 enum PluginSelectionStore {
-    private static let key = "AudioUnitHost.selectedPluginID"
+    private static let key = "Tuyau.selectedPluginID"
 
     static func save(_ id: String, in defaults: UserDefaults = .standard) {
         defaults.set(id, forKey: key)

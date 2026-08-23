@@ -23,7 +23,7 @@
 	<key>LSUIElement</key>
 	<true/>
 	<key>NSAudioCaptureUsageDescription</key>
-	<string>AudioUnitHost captures system audio so it can be processed live through the selected Audio Unit plugin.</string>
+	<string>Tuyau captures system audio so it can be processed live through the selected Audio Unit plugin.</string>
 	<key>NSHumanReadableCopyright</key>
 	<string></string>
 </dict>

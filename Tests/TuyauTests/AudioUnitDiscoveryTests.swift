@@ -1,5 +1,5 @@
 import XCTest
-@testable import AudioUnitHost
+@testable import Tuyau
 
 final class AudioUnitDiscoveryTests: XCTestCase {
     func testDiscoversAtLeastApplesBuiltInEffects() {

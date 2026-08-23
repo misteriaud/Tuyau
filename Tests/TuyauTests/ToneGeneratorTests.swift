@@ -1,6 +1,6 @@
 import XCTest
 import AVFoundation
-@testable import AudioUnitHost
+@testable import Tuyau
 
 final class ToneGeneratorTests: XCTestCase {
     private let format = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 1)!

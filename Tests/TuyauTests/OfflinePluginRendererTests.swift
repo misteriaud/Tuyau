@@ -1,7 +1,7 @@
 import XCTest
 import AVFoundation
 import AudioToolbox
-@testable import AudioUnitHost
+@testable import Tuyau
 
 final class OfflinePluginRendererTests: XCTestCase {
     private let format = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 1)!

@@ -14,7 +14,7 @@ import OSLog
 /// by construction, matching how real shipped system-audio-mixer projects solve this exact problem.
 @Observable
 final class LiveEffectHost: @unchecked Sendable {
-    private let logger = Logger(subsystem: "AudioUnitHost", category: "LiveEffectHost")
+    private let logger = Logger(subsystem: "Tuyau", category: "LiveEffectHost")
 
     private(set) var errorMessage: String?
     private(set) var isRunning = false
@@ -104,7 +104,7 @@ final class LiveEffectHost: @unchecked Sendable {
         let outputUID = try systemOutputID.readDeviceUID()
 
         let aggregateDescription: [String: Any] = [
-            kAudioAggregateDeviceNameKey: "AudioUnitHost-LiveEffect",
+            kAudioAggregateDeviceNameKey: "Tuyau-LiveEffect",
             kAudioAggregateDeviceUIDKey: UUID().uuidString,
             kAudioAggregateDeviceMainSubDeviceKey: outputUID,
             kAudioAggregateDeviceIsPrivateKey: true,

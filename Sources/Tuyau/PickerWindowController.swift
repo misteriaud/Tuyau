@@ -29,12 +29,12 @@ final class PickerWindowController: NSObject, NSWindowDelegate {
         // real AU plugin's NSView (which sets its own frame directly) — see
         // PluginWindowController.naturalSize, which this deliberately does not reuse.
         let newWindow = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 420, height: 340),
+            contentRect: NSRect(x: 0, y: 0, width: 420, height: 400),
             styleMask: [.titled, .closable],
             backing: .buffered,
             defer: false
         )
-        newWindow.title = "AudioUnitHost"
+        newWindow.title = "Tuyau"
         newWindow.contentView = hostingView
         newWindow.center()
         newWindow.delegate = self

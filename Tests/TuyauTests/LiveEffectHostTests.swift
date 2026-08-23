@@ -1,6 +1,6 @@
 import XCTest
 import AudioToolbox
-@testable import AudioUnitHost
+@testable import Tuyau
 
 /// Exercises the single-IOProc live-processing path end-to-end with the real tap and a real
 /// AudioUnit, headlessly. This replaced an AVAudioEngine + ring buffer design after measuring a

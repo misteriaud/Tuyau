@@ -1,6 +1,6 @@
 import XCTest
 import AudioToolbox
-@testable import AudioUnitHost
+@testable import Tuyau
 
 final class DiscoveredAudioUnitTests: XCTestCase {
     private func makeUnit(name: String, manufacturer: String, subType: UInt32 = 1) -> DiscoveredAudioUnit {

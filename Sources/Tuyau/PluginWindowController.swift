@@ -13,6 +13,13 @@ final class PluginWindowController: NSObject, NSWindowDelegate {
 
     var isShowing: Bool { window != nil }
 
+    /// "Pin Plugin Window" from the menu-bar context menu: keeps the window afloat above other
+    /// apps' windows (instead of macOS's normal behavior of letting it fall behind whatever you
+    /// click next) so you can keep tweaking a plugin's controls while working in other apps.
+    var isPinned: Bool = false {
+        didSet { applyPinnedState() }
+    }
+
     func show(view: NSView, title: String) {
         let size = naturalSize(of: view)
         observeFrameChanges(of: view)
@@ -45,8 +52,18 @@ final class PluginWindowController: NSObject, NSWindowDelegate {
         // AppKit's own dealloc racing this class's — which crashes later, during unrelated
         // cleanup, not at the obvious point of misuse.
         newWindow.isReleasedWhenClosed = false
+        // Normal windows already default to staying visible (not hiding) when the app
+        // deactivates — what actually happens on click-away is they fall behind whatever you
+        // clicked, since they share the same window level as everything else. isPinned (below)
+        // is what actually keeps this on top; this is just belt-and-suspenders.
+        newWindow.hidesOnDeactivate = false
         newWindow.makeKeyAndOrderFront(nil)
         window = newWindow
+        applyPinnedState()
+    }
+
+    private func applyPinnedState() {
+        window?.level = isPinned ? .floating : .normal
     }
 
     /// Custom AU plugin views conventionally come with a fixed `frame` size set directly by the

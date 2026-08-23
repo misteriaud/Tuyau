@@ -2,7 +2,7 @@ import XCTest
 import AppKit
 import CoreAudioKit
 import AudioToolbox
-@testable import AudioUnitHost
+@testable import Tuyau
 
 /// Surveys every installed AU effect for whether it actually publishes a custom Cocoa UI
 /// (kAudioUnitProperty_CocoaUI) — used to confirm/deny "AUDelay shows the generic fallback" is
