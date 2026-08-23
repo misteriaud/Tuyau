@@ -30,6 +30,12 @@ final class PluginWindowController: NSObject, NSWindowDelegate {
         newWindow.contentView = view
         newWindow.center()
         newWindow.delegate = self
+        // Programmatically-created windows default to isReleasedWhenClosed = true, meaning
+        // AppKit releases its own strong reference to the window when it closes. Since this
+        // controller also holds a strong reference (`window`, below), that's a double release —
+        // AppKit's own dealloc racing this class's — which crashes later, during unrelated
+        // cleanup, not at the obvious point of misuse.
+        newWindow.isReleasedWhenClosed = false
         newWindow.makeKeyAndOrderFront(nil)
         window = newWindow
     }

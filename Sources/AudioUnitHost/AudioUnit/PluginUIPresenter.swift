@@ -5,10 +5,12 @@ import OSLog
 
 /// Apple declares this protocol in AudioToolbox/AUCocoaUIView.h, but it isn't actually exposed
 /// through the framework's module map for `import AudioToolbox` to see in Swift. Redeclaring it
-/// here works anyway: Objective-C protocol conformance is a matter of the runtime finding matching
-/// selectors on the object, not sharing the same Swift-side protocol declaration — `@objc(...)`
-/// pins the exact selectors a compiled plugin bundle actually implements against.
-@objc private protocol AUCocoaUIBase {
+/// here works anyway — but only once every runtime-visible name matches Apple's real protocol
+/// exactly: `@objc(AUCocoaUIBase)` on the protocol itself pins its Objective-C runtime name (a
+/// `private` Swift protocol otherwise gets a mangled runtime name, which made `as? AUCocoaUIBase`
+/// fail `-conformsToProtocol:` against real plugin bundles even though every method matched), and
+/// the per-method `@objc(...)` pins the exact selectors those bundles actually implement.
+@objc(AUCocoaUIBase) private protocol AUCocoaUIBase {
     @objc(interfaceVersion)
     func interfaceVersion() -> UInt32
 
