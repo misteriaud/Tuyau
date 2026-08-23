@@ -5,7 +5,7 @@ import OSLog
 /// M1 proof-of-capture: drives `SystemAudioTap` and writes the captured audio straight to a
 /// WAV file, so the tap + permission flow can be verified before any plugin hosting exists.
 @Observable
-final class SystemAudioCaptureRecorder {
+final class SystemAudioCaptureRecorder: @unchecked Sendable {
 
     private let logger = Logger(subsystem: "AudioUnitHost", category: "SystemAudioCaptureRecorder")
     private let tap = SystemAudioTap()

@@ -13,6 +13,7 @@ final class SystemAudioTap {
 
     private(set) var errorMessage: String?
     private(set) var isRunning = false
+    private(set) var format: AVAudioFormat?
 
     private var tapID: AudioObjectID = .unknown
     private var aggregateDeviceID: AudioObjectID = .unknown
@@ -23,7 +24,14 @@ final class SystemAudioTap {
 
     /// Sets up the tap + aggregate device and starts pulling audio, invoking `onBuffer` for
     /// every buffer delivered on the IO queue. Throws if any step of setup fails.
-    func start(onBuffer: @escaping (AVAudioPCMBuffer) -> Void) throws {
+    ///
+    /// - Parameter muteBehavior: `.unmuted` (the default) lets the tapped audio keep playing
+    ///   through the hardware in addition to being captured — appropriate for recording, since it
+    ///   doesn't interrupt what the user is listening to. `.muted` silences the original at the
+    ///   hardware so only what the caller does with the captured audio is heard — required for
+    ///   live insert processing, or the original plays back alongside (and usually drowns out)
+    ///   whatever gets reintroduced after processing.
+    func start(muteBehavior: CATapMuteBehavior = .unmuted, onBuffer: @escaping @Sendable (AVAudioPCMBuffer) -> Void) throws {
         guard !isRunning else { return }
         errorMessage = nil
 
@@ -31,7 +39,7 @@ final class SystemAudioTap {
 
         let tapDescription = CATapDescription(stereoGlobalTapButExcludeProcesses: [ownProcessObjectID])
         tapDescription.uuid = UUID()
-        tapDescription.muteBehavior = .unmuted
+        tapDescription.muteBehavior = muteBehavior
         tapDescription.isPrivate = true
 
         var newTapID: AudioObjectID = .unknown
@@ -72,6 +80,7 @@ final class SystemAudioTap {
               let format = AVAudioFormat(streamDescription: &mutableStreamDescription) else {
             throw "Failed to build AVAudioFormat from tap stream description"
         }
+        self.format = format
 
         var newDeviceProcID: AudioDeviceIOProcID?
         err = AudioDeviceCreateIOProcIDWithBlock(&newDeviceProcID, aggregateDeviceID, ioQueue) { [weak self] _, inputData, _, _, _ in
@@ -111,6 +120,8 @@ final class SystemAudioTap {
             if err != noErr { logger.warning("Failed to destroy process tap (status \(err))") }
             tapID = .unknown
         }
+
+        format = nil
     }
 
     deinit { stop() }
