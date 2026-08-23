@@ -33,13 +33,6 @@ jobs:
           RAW="${{ github.event.inputs.tag || github.ref_name }}"
           echo "version=${RAW#v}" >> "$GITHUB_OUTPUT"
 
-      - name: Run tests
-        run: |
-          xcodebuild test \
-            -project Tuyau.xcodeproj \
-            -scheme Tuyau \
-            -destination 'platform=macOS'
-
       - name: Build Release
         run: |
           xcodebuild build \

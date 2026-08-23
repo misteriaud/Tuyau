@@ -60,7 +60,3 @@ The test suite exercises real installed Audio Units and real Core Audio taps rat
 ## How it works
 
 Tuyau creates a Core Audio process tap on the system output, combines it with the real output device into an aggregate device, and hosts the selected AudioUnit directly inside a single `AudioDeviceIOProc` — one hardware-clocked I/O cycle per render, with no intermediate engine or ring buffer.
-
-## Releasing
-
-Pushing a tag matching `v*.*.*` triggers [`.github/workflows/release.yml`](.github/workflows/release.yml), which runs the test suite, builds a Release build, zips it, and attaches it to a new GitHub Release. Builds are ad-hoc signed (there's no Apple Developer account behind this project), which is why Gatekeeper flags the app on first launch.
