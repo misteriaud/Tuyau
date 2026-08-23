@@ -2,7 +2,7 @@ import SwiftUI
 
 struct PluginPickerView: View {
     @State private var player = PluginAuditionPlayer()
-    @State private var liveEngine = LiveProcessingEngine()
+    @State private var liveEngine = LiveEffectHost()
     @State private var query = ""
     @State private var selectedID: DiscoveredAudioUnit.ID?
 
@@ -68,7 +68,7 @@ struct PluginPickerView: View {
                     if liveEngine.isRunning {
                         liveEngine.stop()
                     } else if let selected {
-                        liveEngine.start(with: selected)
+                        liveEngine.start(effect: selected.componentDescription)
                     }
                 }
                 .disabled(selected == nil && !liveEngine.isRunning)
