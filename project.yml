@@ -1,0 +1,25 @@
+name: AudioUnitHost
+options:
+  bundleIdPrefix: run.maria.audiounithost
+  deploymentTarget:
+    macOS: "14.4"
+targets:
+  AudioUnitHost:
+    type: application
+    platform: macOS
+    sources:
+      - path: Sources/AudioUnitHost
+    info:
+      path: Sources/AudioUnitHost/Info.plist
+      properties:
+        NSAudioCaptureUsageDescription: "AudioUnitHost captures system audio so it can be processed live through the selected Audio Unit plugin."
+        LSApplicationCategoryType: public.app-category.music
+        NSHumanReadableCopyright: ""
+    settings:
+      base:
+        MARKETING_VERSION: "0.1"
+        CURRENT_PROJECT_VERSION: "1"
+        PRODUCT_BUNDLE_IDENTIFIER: run.maria.audiounithost
+        SWIFT_VERSION: "6.0"
+        CODE_SIGN_STYLE: Automatic
+        GENERATE_INFOPLIST_FILE: NO
