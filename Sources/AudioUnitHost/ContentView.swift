@@ -42,6 +42,10 @@ struct ContentView: View {
                 }
                 .font(.caption)
             }
+
+            Divider()
+
+            PluginPickerView()
         }
         .padding(40)
         .frame(width: 420)

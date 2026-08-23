@@ -23,3 +23,24 @@ targets:
         SWIFT_VERSION: "6.0"
         CODE_SIGN_STYLE: Automatic
         GENERATE_INFOPLIST_FILE: NO
+  AudioUnitHostTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: Tests/AudioUnitHostTests
+    settings:
+      base:
+        SWIFT_VERSION: "6.0"
+        CODE_SIGN_STYLE: Automatic
+        GENERATE_INFOPLIST_FILE: YES
+    dependencies:
+      - target: AudioUnitHost
+schemes:
+  AudioUnitHost:
+    build:
+      targets:
+        AudioUnitHost: all
+        AudioUnitHostTests: [test]
+    test:
+      targets:
+        - AudioUnitHostTests
