@@ -19,9 +19,12 @@ final class PluginWindowController: NSObject, NSWindowDelegate {
             return
         }
 
+        // Not .resizable: plugin UIs (custom or the generic fallback) come with a fixed size
+        // they set themselves, not a layout that makes sense to stretch — matching how plugin
+        // windows behave in real hosts.
         let newWindow = NSWindow(
             contentRect: NSRect(origin: .zero, size: size),
-            styleMask: [.titled, .closable, .resizable],
+            styleMask: [.titled, .closable],
             backing: .buffered,
             defer: false
         )
