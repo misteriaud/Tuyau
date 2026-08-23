@@ -67,8 +67,12 @@ struct PluginPickerView: View {
             HStack {
                 Button(liveEngine.isRunning ? "Stop Live Processing" : "Start Live Processing") {
                     if liveEngine.isRunning {
-                        liveEngine.stop()
+                        // Close the window (releasing its view, which holds a reference to the
+                        // AudioUnit) before stop() disposes that AudioUnit — otherwise the view's
+                        // own deallocation touches already-freed memory, crashing later during
+                        // unrelated cleanup rather than at the obvious point of misuse.
                         pluginWindowController.close()
+                        liveEngine.stop()
                     } else if let selected {
                         liveEngine.start(effect: selected.componentDescription)
                     }
