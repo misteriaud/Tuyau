@@ -131,10 +131,15 @@ final class LiveProcessingEngine {
             return
         }
 
+        // Build the whole chain at the hardware's actual output rate, not the tap's native rate —
+        // they can differ (measured 48kHz tap vs 44.1kHz output on this machine), and resolving
+        // that mismatch here, in the one converter this pipeline already needs for interleaving,
+        // avoids stacking a second implicit sample-rate conversion inside AVAudioEngine's mixer.
+        let outputFormat = engine.outputNode.inputFormat(forBus: 0)
         guard let tapFormat = tap.format,
               let engineFormat = AVAudioFormat(
                 commonFormat: .pcmFormatFloat32,
-                sampleRate: tapFormat.sampleRate,
+                sampleRate: outputFormat.sampleRate,
                 channels: tapFormat.channelCount,
                 interleaved: false
               )
@@ -144,7 +149,7 @@ final class LiveProcessingEngine {
             return
         }
 
-        logger.info("Tap format: \(tapFormat, privacy: .public) -> engine format: \(engineFormat, privacy: .public)")
+        logger.info("Tap format: \(tapFormat, privacy: .public), output format: \(outputFormat, privacy: .public) -> engine format: \(engineFormat, privacy: .public)")
         let converter = tapFormat.isEqual(engineFormat) ? nil : AVAudioConverter(from: tapFormat, to: engineFormat)
         let pipeline = LiveProcessingPipeline(engineFormat: engineFormat, converter: converter, ringBufferCapacity: 96_000) // ~2s at 48kHz stereo
         pipelineBox.pipeline = pipeline
@@ -173,6 +178,9 @@ final class LiveProcessingEngine {
         engine.attach(newEffect)
         engine.connect(source, to: newEffect, format: engineFormat)
         engine.connect(newEffect, to: engine.mainMixerNode, format: engineFormat)
+        // engineFormat == outputFormat now, so this is a same-format pass-through — explicit
+        // rather than relying on AVAudioEngine's implicit connection, for clarity.
+        engine.connect(engine.mainMixerNode, to: engine.outputNode, format: outputFormat)
 
         do {
             try engine.start()
