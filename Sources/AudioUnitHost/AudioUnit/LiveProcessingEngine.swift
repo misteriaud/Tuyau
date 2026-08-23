@@ -117,7 +117,11 @@ final class LiveProcessingEngine {
         return (pipeline.callbackCount, first, last)
     }
 
-    func start(with unit: DiscoveredAudioUnit, bufferFrameSize: UInt32? = nil) {
+    /// Default of 4096 frames (~93ms @ 44.1kHz) trades added latency for IO scheduling slack —
+    /// a live A/B comparison (the two `say`-driven tests in LiveProcessingEngineTests, run
+    /// back to back with different buffer sizes) confirmed the larger buffer sounds cleaner,
+    /// even though the crude underrun-fraction metric alone didn't show a large difference.
+    func start(with unit: DiscoveredAudioUnit, bufferFrameSize: UInt32? = 4096) {
         stop()
         errorMessage = nil
 
@@ -131,19 +135,15 @@ final class LiveProcessingEngine {
             return
         }
 
-        // Reverted: building the chain at the output's rate (44.1kHz) meant resampling from the
-        // tap's native 48kHz happened in our own AVAudioConverter, called once per ~512-frame tap
-        // callback. That's chunked, isolated resampling — worse-sounding in practice than letting
-        // it happen. Building the chain at the tap's own native rate instead means our converter
-        // only fixes up interleaving (a lossless relayout, not resampling), and any actual rate
-        // conversion needed happens once, continuously, inside AVAudioEngine's own mixer — which
-        // is specifically built for exactly this and does it far more cleanly than small isolated
-        // chunks ever could.
+        // Build the whole chain at the hardware's actual output rate, not the tap's native rate —
+        // they can differ (measured 48kHz tap vs 44.1kHz output on this machine), and resolving
+        // that mismatch here, in the one converter this pipeline already needs for interleaving,
+        // avoids stacking a second implicit sample-rate conversion inside AVAudioEngine's mixer.
         let outputFormat = engine.outputNode.inputFormat(forBus: 0)
         guard let tapFormat = tap.format,
               let engineFormat = AVAudioFormat(
                 commonFormat: .pcmFormatFloat32,
-                sampleRate: tapFormat.sampleRate,
+                sampleRate: outputFormat.sampleRate,
                 channels: tapFormat.channelCount,
                 interleaved: false
               )
@@ -182,8 +182,8 @@ final class LiveProcessingEngine {
         engine.attach(newEffect)
         engine.connect(source, to: newEffect, format: engineFormat)
         engine.connect(newEffect, to: engine.mainMixerNode, format: engineFormat)
-        // mainMixerNode converts engineFormat (tap's native rate) -> outputFormat (hardware's
-        // actual rate) itself, continuously, as part of the engine's normal render graph.
+        // engineFormat == outputFormat, so this is a same-format pass-through — explicit rather
+        // than relying on AVAudioEngine's implicit connection, for clarity.
         engine.connect(engine.mainMixerNode, to: engine.outputNode, format: outputFormat)
 
         do {
