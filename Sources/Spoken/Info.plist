@@ -18,5 +18,9 @@
 	<string>1.0</string>
 	<key>CFBundleVersion</key>
 	<string>1</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.utilities</string>
+	<key>NSAudioCaptureUsageDescription</key>
+	<string>Spoken captures your Mac's system audio locally to create a searchable speech transcript archive.</string>
 </dict>
 </plist>

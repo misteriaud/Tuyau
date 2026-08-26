@@ -28,7 +28,8 @@ enum ASRError: Error, LocalizedError, Equatable {
 /// signed-16-bit PCM WAV and emits one text result for the whole file. Spoken turns that text into
 /// one chunk-wide segment; exact word timings remain a later enhancement.
 struct HandyASREngine: ASREngine {
-    static let bundledExecutableURL = URL(fileURLWithPath: "/Applications/Handy.app/Contents/MacOS/Handy")
+    /// Handy ships a lowercase executable on macOS (its display name is still “Handy”).
+    static let bundledExecutableURL = URL(fileURLWithPath: "/Applications/Handy.app/Contents/MacOS/handy")
 
     let executableURL: URL?
     /// `nil` means use Handy's persisted selected model. A nonempty value is an explicit Spoken

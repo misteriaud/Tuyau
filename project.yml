@@ -41,6 +41,9 @@ targets:
       - path: Sources/Spoken
     info:
       path: Sources/Spoken/Info.plist
+      properties:
+        NSAudioCaptureUsageDescription: "Spoken captures your Mac's system audio locally to create a searchable speech transcript archive."
+        LSApplicationCategoryType: public.app-category.utilities
     settings:
       base:
         MARKETING_VERSION: "0.1"
