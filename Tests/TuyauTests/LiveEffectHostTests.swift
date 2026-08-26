@@ -8,6 +8,17 @@ import AudioToolbox
 /// exist to catch crashes/render errors in the raw AudioUnitRender hosting, not to re-derive that
 /// measurement (there's no ring buffer to sample here by design).
 final class LiveEffectHostTests: XCTestCase {
+    /// These use a real Core Audio process tap and the Mac's current output device. They require
+    /// an explicit audio-capture TCC grant for the test host, so CI and ordinary unit-test runs
+    /// skip them. Run with `TUYAU_RUN_REALTIME_AUDIO_TESTS=1` on a developer Mac to exercise the
+    /// complete capture → AU → output path.
+    override func setUpWithError() throws {
+        try XCTSkipUnless(
+            ProcessInfo.processInfo.environment["TUYAU_RUN_REALTIME_AUDIO_TESTS"] == "1",
+            "Set TUYAU_RUN_REALTIME_AUDIO_TESTS=1 to run real Core Audio integration tests."
+        )
+    }
+
     private let auDelay = AudioComponentDescription(
         componentType: kAudioUnitType_Effect,
         componentSubType: kAudioUnitSubType_Delay,

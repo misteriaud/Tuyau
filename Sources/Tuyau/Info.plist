@@ -18,13 +18,5 @@
 	<string>1.0</string>
 	<key>CFBundleVersion</key>
 	<string>1</string>
-	<key>LSApplicationCategoryType</key>
-	<string>public.app-category.music</string>
-	<key>LSUIElement</key>
-	<true/>
-	<key>NSAudioCaptureUsageDescription</key>
-	<string>Tuyau captures system audio so it can be processed live through the selected Audio Unit plugin.</string>
-	<key>NSHumanReadableCopyright</key>
-	<string></string>
 </dict>
 </plist>

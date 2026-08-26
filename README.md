@@ -60,3 +60,90 @@ The test suite exercises real installed Audio Units and real Core Audio taps rat
 ## How it works
 
 Tuyau creates a Core Audio process tap on the system output, combines it with the real output device into an aggregate device, and hosts the selected AudioUnit directly inside a single `AudioDeviceIOProc` — one hardware-clocked I/O cycle per render, with no intermediate engine or ring buffer.
+
+## Apps and shared capture framework
+
+This repository now contains two independent macOS apps:
+
+- **Tuyau** — a menu-bar live Audio Unit effects host.
+- **Spoken** — a local-first system-mix recorder that creates a searchable speech archive.
+
+Both depend on **`SystemAudioCapture.framework`**. It owns the short-lived Core Audio process tap,
+private aggregate device, hardware callback timing, and a fixed-capacity PCM handoff queue. It has
+no UI, preferences, archive, ASR model, or network behavior.
+
+`Spoken` observes the system mix without muting normal playback. Its real-time callback only copies
+samples into preallocated queue storage. A background worker downmixes/resamples to 16 kHz mono,
+atomically writes Handy-compatible WAV chunks, then transcribes finalized chunks locally. The archive is under:
+
+```text
+~/Library/Application Support/run.maria.spoken/
+  archive.sqlite
+  sessions/YYYY/MM/DD/<session-id>/chunks/<sequence>.wav
+  staging/<session-id>/
+```
+
+The SQLite archive uses FTS5 for local transcript search. The frontmost app is stored only as a
+**session context hint**; Spoken does not claim it is the source of captured audio.
+
+### Handy + Parakeet local transcription
+
+Spoken integrates with [Handy](https://github.com/cjpais/Handy), an offline speech-to-text app.
+It does not bundle model weights or send audio to a network service.
+
+1. Install Handy and select/download the model you want in Handy—for example, its current Parakeet Unified default.
+2. Build/run Spoken. It discovers Handy automatically at:
+
+   ```text
+   /Applications/Handy.app/Contents/MacOS/Handy
+   ```
+
+   If Handy lives elsewhere, set **Handy executable path** in Spoken Settings. Leave Spoken's
+   **Model override** blank to use the model currently selected in Handy. This is the default and
+   follows Handy as its model defaults change. Set an override only to pin Spoken to a specific
+   installed Handy model.
+
+3. When recording starts, Spoken writes each accepted capture chunk as a **16 kHz, mono,
+   signed-16-bit PCM WAV** file, then invokes Handy's selected model:
+
+   ```sh
+   Handy --transcribe-file /absolute/path/to/chunk.wav --json
+   ```
+
+   With an explicit Spoken override, it adds `--model <model-id>` to that command.
+
+Handy returns one text result for the whole chunk. Spoken stores it as one chunk-wide transcript
+segment, so search/playback lands at the start of the matching 10-second WAV. Exact word timings
+are intentionally deferred.
+
+V1 starts a separate Handy process for each chunk. This reloads the model each time and is less
+efficient than a persistent worker, but it is local, failure-isolated, and enough to prove the
+capture → Parakeet → archive journey. A later local worker protocol can preserve the same archive
+contract while keeping Parakeet warm.
+
+A Handy failure marks the WAV chunk as failed without interrupting capture. An empty Handy text
+result becomes an empty chunk and is excluded from normal search.
+
+### Building both apps
+
+```sh
+brew install xcodegen
+xcodegen generate
+xcodebuild -project Tuyau.xcodeproj -scheme Tuyau -configuration Debug build
+xcodebuild -project Tuyau.xcodeproj -scheme Spoken -configuration Debug build
+```
+
+### Tests
+
+```sh
+xcodebuild -project Tuyau.xcodeproj -scheme Tuyau -destination 'platform=macOS' test
+xcodebuild -project Tuyau.xcodeproj -scheme Spoken -destination 'platform=macOS' test
+```
+
+The generic and Spoken tests are deterministic. Tuyau's real process-tap/Audio Unit integration
+tests require the app/test host to have macOS audio-capture permission and are opt-in:
+
+```sh
+TUYAU_RUN_REALTIME_AUDIO_TESTS=1 xcodebuild -project Tuyau.xcodeproj -scheme Tuyau \
+  -destination 'platform=macOS' test
+```

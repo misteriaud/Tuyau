@@ -1,6 +1,12 @@
 import Foundation
 import AudioToolbox
 import OSLog
+import SystemAudioCapture
+
+private struct LiveEffectHostError: LocalizedError {
+    let message: String
+    var errorDescription: String? { message }
+}
 
 /// Captures system audio and processes it through a hosted AudioUnit effect, writing the result
 /// directly back to the output device — all within a single Core Audio IOProc callback on the
@@ -40,9 +46,7 @@ final class LiveEffectHost: @unchecked Sendable {
     private var renderSampleTime: Float64 = 0
     private var loggedOutputLayout = false
 
-    private var tapID: AudioObjectID = .unknown
-    private var aggregateDeviceID: AudioObjectID = .unknown
-    private var deviceProcID: AudioDeviceIOProcID?
+    private var captureSession: SystemMixCaptureSession?
     /// Exposed so a plugin UI window can be shown for whatever's currently hosted (see
     /// PluginUIPresenter) — the same AudioUnit instance doing the live processing, not a
     /// separate one, so tweaking a control there audibly affects what's playing immediately.
@@ -85,48 +89,17 @@ final class LiveEffectHost: @unchecked Sendable {
     }
 
     private func startOrThrow(effect componentDescription: AudioComponentDescription, bufferFrameSize: UInt32) throws {
-        let ownProcessObjectID = try AudioObjectID.translatePIDToProcessObject(pid: ProcessInfo.processInfo.processIdentifier)
-
-        let tapDescription = CATapDescription(stereoGlobalTapButExcludeProcesses: [ownProcessObjectID])
-        tapDescription.uuid = UUID()
-        tapDescription.muteBehavior = .muted
-        tapDescription.isPrivate = true
-
-        var newTapID: AudioObjectID = .unknown
-        var err = AudioHardwareCreateProcessTap(tapDescription, &newTapID)
-        guard err == noErr else { throw "Failed to create process tap (status \(err))" }
-        tapID = newTapID
-
-        let streamDescription = try newTapID.readTapStreamBasicDescription()
+        let session = SystemMixCaptureSession(configuration: .init(
+            mode: .intercept,
+            aggregateDeviceName: "Tuyau-LiveEffect",
+            bufferFrameSize: bufferFrameSize
+        ))
+        try session.prepare()
+        guard let streamDescription = session.format else {
+            throw SystemMixCaptureError.invalidFormat
+        }
+        captureSession = session
         tapFormat = streamDescription
-
-        let systemOutputID = try AudioObjectID.readDefaultSystemOutputDevice()
-        let outputUID = try systemOutputID.readDeviceUID()
-
-        let aggregateDescription: [String: Any] = [
-            kAudioAggregateDeviceNameKey: "Tuyau-LiveEffect",
-            kAudioAggregateDeviceUIDKey: UUID().uuidString,
-            kAudioAggregateDeviceMainSubDeviceKey: outputUID,
-            kAudioAggregateDeviceIsPrivateKey: true,
-            kAudioAggregateDeviceIsStackedKey: false,
-            kAudioAggregateDeviceTapAutoStartKey: true,
-            kAudioAggregateDeviceSubDeviceListKey: [
-                [kAudioSubDeviceUIDKey: outputUID]
-            ],
-            kAudioAggregateDeviceTapListKey: [
-                [
-                    kAudioSubTapDriftCompensationKey: true,
-                    kAudioSubTapUIDKey: tapDescription.uuid.uuidString
-                ]
-            ]
-        ]
-
-        var newAggregateDeviceID: AudioObjectID = .unknown
-        err = AudioHardwareCreateAggregateDevice(aggregateDescription as CFDictionary, &newAggregateDeviceID)
-        guard err == noErr else { throw "Failed to create aggregate device (status \(err))" }
-        aggregateDeviceID = newAggregateDeviceID
-
-        try newAggregateDeviceID.setBufferFrameSize(bufferFrameSize)
 
         // Scratch buffers sized generously above the requested IO buffer size — the actual
         // per-cycle frame count is read from inInputData each callback, never assumed.
@@ -160,45 +133,41 @@ final class LiveEffectHost: @unchecked Sendable {
 
         var searchDescription = componentDescription
         guard let component = AudioComponentFindNext(nil, &searchDescription) else {
-            throw "Audio component not found"
+            throw LiveEffectHostError(message: "Audio component not found")
         }
         var unit: AudioUnit?
-        err = AudioComponentInstanceNew(component, &unit)
-        guard err == noErr, let unit else { throw "Failed to instantiate audio unit (status \(err))" }
+        var err = AudioComponentInstanceNew(component, &unit)
+        guard err == noErr, let unit else { throw LiveEffectHostError(message: "Failed to instantiate audio unit (status \(err))") }
 
         err = AudioUnitSetProperty(unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 0, &auFormat, UInt32(MemoryLayout<AudioStreamBasicDescription>.size))
-        guard err == noErr else { AudioComponentInstanceDispose(unit); throw "Failed to set AU input format (status \(err))" }
+        guard err == noErr else { AudioComponentInstanceDispose(unit); throw LiveEffectHostError(message: "Failed to set AU input format (status \(err))") }
         err = AudioUnitSetProperty(unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, 0, &auFormat, UInt32(MemoryLayout<AudioStreamBasicDescription>.size))
-        guard err == noErr else { AudioComponentInstanceDispose(unit); throw "Failed to set AU output format (status \(err))" }
+        guard err == noErr else { AudioComponentInstanceDispose(unit); throw LiveEffectHostError(message: "Failed to set AU output format (status \(err))") }
 
         var renderCallback = AURenderCallbackStruct(
             inputProc: liveEffectHostInputCallback,
             inputProcRefCon: Unmanaged.passUnretained(self).toOpaque()
         )
         err = AudioUnitSetProperty(unit, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, 0, &renderCallback, UInt32(MemoryLayout<AURenderCallbackStruct>.size))
-        guard err == noErr else { AudioComponentInstanceDispose(unit); throw "Failed to set AU render callback (status \(err))" }
+        guard err == noErr else { AudioComponentInstanceDispose(unit); throw LiveEffectHostError(message: "Failed to set AU render callback (status \(err))") }
 
         // Must be set before AudioUnitInitialize, or the AU defaults to a much smaller slice
         // size (observed 1156 frames) and rejects any AudioUnitRender call asking for more —
         // kAudioUnitErr_TooManyFramesToProcess.
         var maxFrames = UInt32(maxFrameCount)
         err = AudioUnitSetProperty(unit, kAudioUnitProperty_MaximumFramesPerSlice, kAudioUnitScope_Global, 0, &maxFrames, UInt32(MemoryLayout<UInt32>.size))
-        guard err == noErr else { AudioComponentInstanceDispose(unit); throw "Failed to set max frames per slice (status \(err))" }
+        guard err == noErr else { AudioComponentInstanceDispose(unit); throw LiveEffectHostError(message: "Failed to set max frames per slice (status \(err))") }
 
         err = AudioUnitInitialize(unit)
-        guard err == noErr else { AudioComponentInstanceDispose(unit); throw "Failed to initialize audio unit (status \(err))" }
+        guard err == noErr else { AudioComponentInstanceDispose(unit); throw LiveEffectHostError(message: "Failed to initialize audio unit (status \(err))") }
         audioUnit = unit
 
-        var newDeviceProcID: AudioDeviceIOProcID?
-        err = AudioDeviceCreateIOProcID(aggregateDeviceID, liveEffectHostIOProc, Unmanaged.passUnretained(self).toOpaque(), &newDeviceProcID)
-        guard err == noErr, let procID = newDeviceProcID else { throw "Failed to create device IO proc (status \(err))" }
-        deviceProcID = procID
-
-        err = AudioDeviceStart(aggregateDeviceID, procID)
-        guard err == noErr else { throw "Failed to start aggregate device (status \(err))" }
+        try session.start { [unowned self] input, output, frameCount, _, _ in
+            self.captureAndRender(input: input, frameCount: frameCount, into: output)
+        }
 
         isRunning = true
-        logger.info("Live effect host started (tap #\(newTapID), aggregate #\(newAggregateDeviceID), format \(String(describing: streamDescription)))")
+        logger.info("Live effect host started (format \(String(describing: streamDescription)))")
     }
 
     fileprivate func render(frameCount: UInt32, into outOutputData: UnsafeMutablePointer<AudioBufferList>) -> OSStatus {
@@ -292,24 +261,8 @@ final class LiveEffectHost: @unchecked Sendable {
         // checks, so calling this on an already-clean instance is still a safe no-op.
         isRunning = false
 
-        if aggregateDeviceID.isValid {
-            if let deviceProcID {
-                var err = AudioDeviceStop(aggregateDeviceID, deviceProcID)
-                if err != noErr { logger.warning("Failed to stop aggregate device (status \(err))") }
-                err = AudioDeviceDestroyIOProcID(aggregateDeviceID, deviceProcID)
-                if err != noErr { logger.warning("Failed to destroy IO proc (status \(err))") }
-                self.deviceProcID = nil
-            }
-            let err = AudioHardwareDestroyAggregateDevice(aggregateDeviceID)
-            if err != noErr { logger.warning("Failed to destroy aggregate device (status \(err))") }
-            aggregateDeviceID = .unknown
-        }
-
-        if tapID.isValid {
-            let err = AudioHardwareDestroyProcessTap(tapID)
-            if err != noErr { logger.warning("Failed to destroy process tap (status \(err))") }
-            tapID = .unknown
-        }
+        captureSession?.stop()
+        captureSession = nil
 
         if let audioUnit {
             AudioUnitUninitialize(audioUnit)
@@ -349,36 +302,23 @@ private func liveEffectHostInputCallback(
     return noErr
 }
 
-/// Raw Core Audio IO proc: runs directly on Core Audio's dedicated real-time thread. Must be a
-/// context-free C function (no captures) — state reaches it only via `inClientData`.
-private func liveEffectHostIOProc(
-    inDevice: AudioObjectID,
-    inNow: UnsafePointer<AudioTimeStamp>,
-    inInputData: UnsafePointer<AudioBufferList>,
-    inInputTime: UnsafePointer<AudioTimeStamp>,
-    outOutputData: UnsafeMutablePointer<AudioBufferList>,
-    inOutputTime: UnsafePointer<AudioTimeStamp>,
-    inClientData: UnsafeMutableRawPointer?
-) -> OSStatus {
-    guard let inClientData else { return noErr }
-    let host = Unmanaged<LiveEffectHost>.fromOpaque(inClientData).takeUnretainedValue()
-
-    let bytesPerFrame = host.tapFormat.mBytesPerFrame
-    guard bytesPerFrame > 0 else { return noErr }
-    let frameCount = inInputData.pointee.mBuffers.mDataByteSize / bytesPerFrame
-    guard frameCount > 0 else { return noErr }
-
-    // Raw peak straight off inInputData, before any of our own deinterleave/AU-hosting code
-    // touches it — isolates "the tap captured silence" from "our relay code lost the audio".
-    if let raw = inInputData.pointee.mBuffers.mData?.assumingMemoryBound(to: Float.self) {
-        let sampleCount = Int(inInputData.pointee.mBuffers.mDataByteSize) / MemoryLayout<Float>.size
-        var rawPeak: Float = 0
-        for i in 0..<sampleCount { rawPeak = max(rawPeak, abs(raw[i])) }
-        host.maxRawTapPeak = max(host.maxRawTapPeak, rawPeak)
+extension LiveEffectHost {
+    /// Invoked by SystemAudioCapture on its real-time callback. It preserves Tuyau's single
+    /// capture → AudioUnitRender → output cycle; only tap/device ownership moved to the framework.
+    fileprivate func captureAndRender(
+        input: UnsafePointer<AudioBufferList>,
+        frameCount: UInt32,
+        into output: UnsafeMutablePointer<AudioBufferList>
+    ) -> OSStatus {
+        if let raw = input.pointee.mBuffers.mData?.assumingMemoryBound(to: Float.self) {
+            let sampleCount = Int(input.pointee.mBuffers.mDataByteSize) / MemoryLayout<Float>.size
+            var rawPeak: Float = 0
+            for i in 0..<sampleCount { rawPeak = max(rawPeak, abs(raw[i])) }
+            maxRawTapPeak = max(maxRawTapPeak, rawPeak)
+        }
+        pendingInput = input
+        let status = render(frameCount: frameCount, into: output)
+        pendingInput = nil
+        return status
     }
-
-    host.pendingInput = inInputData
-    let status = host.render(frameCount: frameCount, into: outOutputData)
-    host.pendingInput = nil
-    return status
 }

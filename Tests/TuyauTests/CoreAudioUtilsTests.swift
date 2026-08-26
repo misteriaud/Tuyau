@@ -1,5 +1,6 @@
 import XCTest
 import AudioToolbox
+import SystemAudioCapture
 @testable import Tuyau
 
 final class CoreAudioUtilsTests: XCTestCase {
@@ -15,8 +16,8 @@ final class CoreAudioUtilsTests: XCTestCase {
         XCTAssertEqual(AudioObjectID.system, AudioObjectID(kAudioObjectSystemObject))
     }
 
-    func testStringErrorDescriptionRoundTrips() {
-        let error: Error = "boom"
-        XCTAssertEqual(error.localizedDescription, "boom")
+    func testCoreAudioErrorHasUsefulDescription() {
+        let error = SystemMixCaptureError.coreAudio(operation: "start", status: -1)
+        XCTAssertEqual(error.localizedDescription, "Core Audio failed to start (status -1).")
     }
 }
