@@ -1,3 +1,4 @@
+import AVFoundation
 import XCTest
 import SystemAudioCapture
 @testable import Spoken
@@ -13,7 +14,7 @@ final class PCMChunkWriterTests: XCTestCase {
         try? FileManager.default.removeItem(at: rootURL)
     }
 
-    func testDownmixesAndWritesFinalCAF() throws {
+    func testDownmixesAndWritesHandyCompatibleWAV() throws {
         let staging = rootURL.appendingPathComponent("staging")
         let archive = rootURL.appendingPathComponent("sessions/chunks")
         let writer = try PCMChunkWriter(stagingDirectory: staging, archiveDirectory: archive, chunkDuration: 0.001)
@@ -21,8 +22,13 @@ final class PCMChunkWriterTests: XCTestCase {
         let chunks = try writer.append(packet, observedAt: Date())
         XCTAssertEqual(chunks.count, 1)
         XCTAssertTrue(FileManager.default.fileExists(atPath: chunks[0].url.path))
+        XCTAssertEqual(chunks[0].url.pathExtension, "wav")
         XCTAssertFalse(chunks[0].url.lastPathComponent.contains("partial"))
+        let file = try AVAudioFile(forReading: chunks[0].url)
+        XCTAssertEqual(file.processingFormat.sampleRate, 16_000)
+        XCTAssertEqual(file.processingFormat.channelCount, 1)
+        XCTAssertEqual(file.fileFormat.commonFormat, .pcmFormatInt16)
         XCTAssertTrue(chunks[0].url.path.contains("sessions/chunks"))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: staging.appendingPathComponent("0.partial.caf").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: staging.appendingPathComponent("0.partial.wav").path))
     }
 }

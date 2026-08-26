@@ -1,45 +1,89 @@
 import Foundation
 
 protocol ASREngine: Sendable {
-    func transcribe(audioURL: URL) async throws -> ASRResult
+    func transcribe(audioURL: URL, duration: TimeInterval) async throws -> ASRResult
 }
 
 enum ASRError: Error, LocalizedError, Equatable {
-    case runnerNotConfigured
-    case runnerFailed(status: Int32, stderr: String)
-    case malformedResponse
+    case handyNotFound
+    case handyFailed(status: Int32, stderr: String)
+    case malformedHandyResponse
+    case selectedModelUnavailable(String)
 
     var errorDescription: String? {
         switch self {
-        case .runnerNotConfigured:
-            "Set a local Parakeet runner path in Spoken settings before transcription can begin."
-        case let .runnerFailed(status, stderr):
-            "The local ASR runner failed (status \(status)): \(stderr)"
-        case .malformedResponse:
-            "The local ASR runner did not return the expected JSON response."
+        case .handyNotFound:
+            "Handy was not found. Install Handy or set its executable path in Spoken settings."
+        case let .handyFailed(status, stderr):
+            "Handy transcription failed (status \(status)): \(stderr)"
+        case .malformedHandyResponse:
+            "Handy did not return the expected JSON transcription response."
+        case let .selectedModelUnavailable(model):
+            "Handy does not have the selected model installed: \(model)."
         }
     }
 }
 
-/// V1's only ASR integration. The executable gets one finalized CAF/WAV path and must write JSON:
-/// {"modelVersion":"…", "languageCode":"en", "segments":[{"id":"UUID", "startOffset":0,
-/// "endOffset":1, "text":"…", "confidence":0.9}]}. Keeping this boundary external lets a
-/// local Parakeet installation evolve independently of this app and guarantees no cloud request.
-struct ParakeetASREngine: ASREngine {
-    let executableURL: URL?
+/// Adapter for Handy's supported headless file-transcription CLI. Handy takes a 16 kHz mono
+/// signed-16-bit PCM WAV and emits one text result for the whole file. Spoken turns that text into
+/// one chunk-wide segment; exact word timings remain a later enhancement.
+struct HandyASREngine: ASREngine {
+    static let defaultModelID = "parakeet-tdt-0.6b-v3"
+    static let bundledExecutableURL = URL(fileURLWithPath: "/Applications/Handy.app/Contents/MacOS/Handy")
 
-    init(executableURL: URL? = UserDefaults.standard.string(forKey: "Spoken.parakeetRunnerPath").map(URL.init(fileURLWithPath:)) ) {
+    let executableURL: URL?
+    let modelID: String
+
+    init(
+        executableURL: URL? = HandyASREngine.configuredExecutableURL(),
+        modelID: String = UserDefaults.standard.string(forKey: "Spoken.handyModelID") ?? HandyASREngine.defaultModelID
+    ) {
         self.executableURL = executableURL
+        self.modelID = modelID
     }
 
-    func transcribe(audioURL: URL) async throws -> ASRResult {
-        guard let executableURL else { throw ASRError.runnerNotConfigured }
-        return try await Task.detached(priority: .utility) {
+    static func configuredExecutableURL() -> URL? {
+        if let configured = UserDefaults.standard.string(forKey: "Spoken.handyExecutablePath"), !configured.isEmpty {
+            return URL(fileURLWithPath: configured)
+        }
+        return FileManager.default.isExecutableFile(atPath: bundledExecutableURL.path) ? bundledExecutableURL : nil
+    }
+
+    func transcribe(audioURL: URL, duration: TimeInterval) async throws -> ASRResult {
+        guard let executableURL, FileManager.default.isExecutableFile(atPath: executableURL.path) else {
+            throw ASRError.handyNotFound
+        }
+        let response: HandyFileTranscriptionResponse = try await run(
+            executableURL: executableURL,
+            arguments: ["--transcribe-file", audioURL.path, "--model", modelID, "--json"]
+        )
+        let text = response.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return ASRResult(
+            modelVersion: response.model,
+            languageCode: "und",
+            segments: text.isEmpty ? [] : [
+                TranscriptSegment(id: UUID(), startOffset: 0, endOffset: duration, text: text, confidence: nil)
+            ]
+        )
+    }
+
+    /// Checks the installed model registry before starting a recording. Handy keeps stdout as JSON
+    /// in headless mode, so this remains safe to call from app code without parsing log noise.
+    func isSelectedModelInstalled() async throws -> Bool {
+        guard let executableURL, FileManager.default.isExecutableFile(atPath: executableURL.path) else {
+            throw ASRError.handyNotFound
+        }
+        let models: [HandyModelInfo] = try await run(executableURL: executableURL, arguments: ["--list-models", "--json"])
+        return models.contains { $0.id == modelID && $0.isDownloaded }
+    }
+
+    private func run<Response: Decodable & Sendable>(executableURL: URL, arguments: [String]) async throws -> Response {
+        try await Task.detached(priority: .utility) {
             let process = Process()
             let output = Pipe()
             let error = Pipe()
             process.executableURL = executableURL
-            process.arguments = [audioURL.path]
+            process.arguments = arguments
             process.standardOutput = output
             process.standardError = error
             try process.run()
@@ -47,13 +91,23 @@ struct ParakeetASREngine: ASREngine {
             let stdout = output.fileHandleForReading.readDataToEndOfFile()
             let stderr = String(decoding: error.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
             guard process.terminationStatus == 0 else {
-                throw ASRError.runnerFailed(status: process.terminationStatus, stderr: stderr)
+                throw ASRError.handyFailed(status: process.terminationStatus, stderr: stderr)
             }
             do {
-                return try JSONDecoder().decode(ASRResult.self, from: stdout)
+                return try JSONDecoder().decode(Response.self, from: stdout)
             } catch {
-                throw ASRError.malformedResponse
+                throw ASRError.malformedHandyResponse
             }
         }.value
     }
+}
+
+private struct HandyFileTranscriptionResponse: Decodable, Sendable {
+    let model: String
+    let text: String
+}
+
+private struct HandyModelInfo: Decodable, Sendable {
+    let id: String
+    let isDownloaded: Bool
 }

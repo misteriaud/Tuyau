@@ -10,11 +10,12 @@ final class SpokenSessionCoordinator {
 
     private let archive: ArchiveStore
     private let asr: any ASREngine
+    private let preflight: (@Sendable () async throws -> Bool)?
     private var captureSession: SystemMixCaptureSession?
     private var pcmQueue: RealtimePCMQueue?
     private var drainTask: Task<Void, Never>?
     /// A deliberately serial local-ASR worker. Capture draining never awaits this task; when ASR
-    /// is slower than real time, finalized CAF chunks accumulate as durable backlog instead.
+    /// is slower than real time, finalized WAV chunks accumulate as durable backlog instead.
     private var transcriptionTask: Task<Void, Never>?
     private var writer: PCMChunkWriter?
     private var sessionID: UUID?
@@ -27,9 +28,16 @@ final class SpokenSessionCoordinator {
     private(set) var droppedPackets: UInt64 = 0
     private(set) var backlogCount = 0
 
-    init(archive: ArchiveStore, asr: any ASREngine = ParakeetASREngine()) {
+    init(archive: ArchiveStore, asr: any ASREngine = HandyASREngine(), preflight: (@Sendable () async throws -> Bool)? = nil) {
         self.archive = archive
         self.asr = asr
+        if let preflight {
+            self.preflight = preflight
+        } else if let handy = asr as? HandyASREngine {
+            self.preflight = { try await handy.isSelectedModelInstalled() }
+        } else {
+            self.preflight = nil
+        }
     }
 
     var isRecording: Bool { state == .recording }
@@ -39,12 +47,15 @@ final class SpokenSessionCoordinator {
         errorMessage = nil
         latestTranscript = ""
         state = .starting
-        let id = UUID()
-        let now = Date()
-        let deviceName = try? AudioObjectID.readDefaultSystemOutputDevice().readDeviceName()
-        let frontmostName = NSWorkspace.shared.frontmostApplication?.localizedName
-        Task { [archive] in
+        Task {
             do {
+                if let preflight, !(try await preflight()) {
+                    throw ASRError.selectedModelUnavailable((asr as? HandyASREngine)?.modelID ?? HandyASREngine.defaultModelID)
+                }
+                let id = UUID()
+                let now = Date()
+                let deviceName = try? AudioObjectID.readDefaultSystemOutputDevice().readDeviceName()
+                let frontmostName = NSWorkspace.shared.frontmostApplication?.localizedName
                 // Commit the session before creating a tap. A crash after this point remains
                 // discoverable and is never mistaken for an unrecorded session.
                 try await archive.createSession(id: id, startedAt: now, deviceName: deviceName, frontmostAppName: frontmostName)
@@ -151,7 +162,7 @@ final class SpokenSessionCoordinator {
         do {
             try await archive.stageChunk(id: chunk.id, sessionID: sessionID, sequence: chunk.sequence, startedAt: chunk.startedAt, endedAt: chunk.endedAt, url: chunk.url)
             try await archive.markChunk(id: chunk.id, state: .transcribing)
-            let result = try await asr.transcribe(audioURL: chunk.url)
+            let result = try await asr.transcribe(audioURL: chunk.url, duration: chunk.endedAt.timeIntervalSince(chunk.startedAt))
             try await archive.saveTranscript(chunkID: chunk.id, sessionID: sessionID, sessionStart: sessionStart, result: result)
             if !result.text.isEmpty { latestTranscript = result.text }
         } catch {

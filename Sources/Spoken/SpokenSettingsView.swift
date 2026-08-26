@@ -1,16 +1,20 @@
 import SwiftUI
 
 struct SpokenSettingsView: View {
-    @AppStorage("Spoken.parakeetRunnerPath") private var runnerPath = ""
+    @AppStorage("Spoken.handyExecutablePath") private var executablePath = ""
+    @AppStorage("Spoken.handyModelID") private var modelID = HandyASREngine.defaultModelID
 
     var body: some View {
         Form {
-            Text("Local ASR").font(.headline)
-            Text("Spoken sends finalized local CAF files to this executable. The runner must use Parakeet locally and write the documented JSON result to standard output. Spoken makes no network request.")
+            Text("Handy local ASR").font(.headline)
+            Text("Spoken uses Handy’s offline `--transcribe-file` command. If Handy is installed in /Applications, leave the executable path empty. Each V1 chunk starts a short-lived Handy process, so its Parakeet model loads fresh for now.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            TextField("Parakeet runner path", text: $runnerPath)
-            Text("Audio with no accepted transcript is kept as a failed or empty local chunk for recovery and review; it is not placed in normal search results.")
+
+            TextField("Handy executable path (optional)", text: $executablePath)
+            TextField("Handy model ID", text: $modelID)
+
+            Text("Install the selected model in Handy first. Spoken requires 16 kHz mono 16-bit WAV and writes that format automatically. Handy returns chunk-level text; word timestamps are not available in this first integration.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }

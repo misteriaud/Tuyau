@@ -1,7 +1,7 @@
 import Foundation
 import SQLite3
 
-/// File-first archive index. Every mutating operation runs on this actor; CAF files are created by
+/// File-first archive index. Every mutating operation runs on this actor; WAV files are created by
 /// the chunk writer before their path is committed here. SQLite FTS5 is local search, not a cloud
 /// service or a second media store.
 actor ArchiveStore {
@@ -34,6 +34,10 @@ actor ArchiveStore {
             );
             CREATE VIRTUAL TABLE IF NOT EXISTS transcript_fts USING fts5(text, segment_id UNINDEXED);
         """)
+        // Lightweight forward migration for archives created before model provenance existed.
+        if !Self.hasColumn(database, table: "audio_chunks", named: "model_version") {
+            try Self.execute(database, sql: "ALTER TABLE audio_chunks ADD COLUMN model_version TEXT")
+        }
     }
 
     deinit { sqlite3_close(database) }
@@ -47,13 +51,23 @@ actor ArchiveStore {
         }
     }
 
+    private static func hasColumn(_ database: OpaquePointer?, table: String, named column: String) -> Bool {
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(database, "PRAGMA table_info(\(table))", -1, &statement, nil) == SQLITE_OK else { return false }
+        defer { sqlite3_finalize(statement) }
+        while sqlite3_step(statement) == SQLITE_ROW {
+            if let name = sqlite3_column_text(statement, 1), String(cString: name) == column { return true }
+        }
+        return false
+    }
+
     static var defaultRootURL: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("run.maria.spoken", isDirectory: true)
     }
 
     /// Sessions left in `recording` after a process crash are retained and surfaced as interrupted;
-    /// staged CAF files remain available for a later retry/review policy.
+    /// staged WAV files remain available for a later retry/review policy.
     func recoverInterruptedSessions() throws {
         try execute("UPDATE sessions SET state = 'interrupted', ended_at = COALESCE(ended_at, started_at) WHERE state = 'recording'")
     }
@@ -82,7 +96,7 @@ actor ArchiveStore {
             try execute("INSERT INTO transcript_segments (id, chunk_id, session_id, started_at, ended_at, text, confidence) VALUES (?, ?, ?, ?, ?, ?, ?)", [segment.id.uuidString, chunkIDString, sessionID.uuidString, startedAt, endedAt, segment.text, segment.confidence ?? NSNull()])
             try execute("INSERT INTO transcript_fts (text, segment_id) VALUES (?, ?)", [segment.text, segment.id.uuidString])
         }
-        try markChunk(id: chunkID, state: result.segments.isEmpty ? .empty : .accepted)
+        try execute("UPDATE audio_chunks SET state = ?, model_version = ? WHERE id = ?", [result.segments.isEmpty ? AudioChunkState.empty.rawValue : AudioChunkState.accepted.rawValue, result.modelVersion, chunkID.uuidString])
     }
 
     func sessions() throws -> [SpokenSession] {

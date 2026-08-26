@@ -2,23 +2,68 @@ import XCTest
 @testable import Spoken
 
 final class ASREngineTests: XCTestCase {
-    func testMissingRunnerHasClearLocalConfigurationError() async {
-        let engine = ParakeetASREngine(executableURL: nil)
+    private var rootURL: URL!
+
+    override func setUpWithError() throws {
+        rootURL = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: rootURL, withIntermediateDirectories: true)
+    }
+
+    override func tearDownWithError() throws {
+        try? FileManager.default.removeItem(at: rootURL)
+    }
+
+    func testMissingHandyHasClearError() async {
+        let engine = HandyASREngine(executableURL: nil)
         do {
-            _ = try await engine.transcribe(audioURL: URL(fileURLWithPath: "/tmp/voice.caf"))
-            XCTFail("Expected missing runner error")
+            _ = try await engine.transcribe(audioURL: rootURL.appendingPathComponent("voice.wav"), duration: 3)
+            XCTFail("Expected missing Handy error")
         } catch let error as ASRError {
-            XCTAssertEqual(error, .runnerNotConfigured)
+            XCTAssertEqual(error, .handyNotFound)
         } catch {
             XCTFail("Unexpected error: \(error)")
         }
     }
 
-    func testResultCombinesSegmentText() {
-        let result = ASRResult(modelVersion: "v1", languageCode: "en", segments: [
-            .init(id: UUID(), startOffset: 0, endOffset: 1, text: "hello", confidence: nil),
-            .init(id: UUID(), startOffset: 1, endOffset: 2, text: "world", confidence: nil)
-        ])
-        XCTAssertEqual(result.text, "hello world")
+    func testUsesHandyFileCLIAndMapsChunkWideSegment() async throws {
+        let argumentsURL = rootURL.appendingPathComponent("arguments.txt")
+        let executableURL = try makeFakeHandy(argumentsURL: argumentsURL)
+        let wavURL = rootURL.appendingPathComponent("spoken.wav")
+        try Data("RIFF".utf8).write(to: wavURL)
+        let engine = HandyASREngine(executableURL: executableURL, modelID: "parakeet-tdt-0.6b-v3")
+
+        let result = try await engine.transcribe(audioURL: wavURL, duration: 9.5)
+
+        XCTAssertEqual(result.modelVersion, "parakeet-tdt-0.6b-v3")
+        XCTAssertEqual(result.languageCode, "und")
+        XCTAssertEqual(result.text, "the launch decision is Tuesday")
+        XCTAssertEqual(result.segments.first?.startOffset, 0)
+        XCTAssertEqual(result.segments.first?.endOffset, 9.5)
+        let arguments = try String(contentsOf: argumentsURL)
+        XCTAssertEqual(arguments, "--transcribe-file\n\(wavURL.path)\n--model\nparakeet-tdt-0.6b-v3\n--json\n")
+    }
+
+    func testChecksSelectedModelFromHandyRegistry() async throws {
+        let executableURL = try makeFakeHandy(argumentsURL: rootURL.appendingPathComponent("arguments.txt"))
+        let installed = try await HandyASREngine(executableURL: executableURL, modelID: "parakeet-tdt-0.6b-v3").isSelectedModelInstalled()
+        let missing = try await HandyASREngine(executableURL: executableURL, modelID: "not-installed").isSelectedModelInstalled()
+        XCTAssertTrue(installed)
+        XCTAssertFalse(missing)
+    }
+
+    private func makeFakeHandy(argumentsURL: URL) throws -> URL {
+        let executableURL = rootURL.appendingPathComponent("handy")
+        let script = """
+            #!/bin/sh
+            printf '%s\\n' "$@" > "\(argumentsURL.path)"
+            if [ "$1" = "--list-models" ]; then
+              printf '%s' '[{"id":"parakeet-tdt-0.6b-v3","isDownloaded":true},{"id":"not-installed","isDownloaded":false}]'
+            else
+              printf '%s' '{"model":"parakeet-tdt-0.6b-v3","text":"the launch decision is Tuesday"}'
+            fi
+            """
+        try script.write(to: executableURL, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: executableURL.path)
+        return executableURL
     }
 }

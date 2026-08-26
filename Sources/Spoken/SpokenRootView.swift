@@ -24,7 +24,7 @@ struct SpokenRootView: View {
                 HStack {
                     VStack(alignment: .leading) {
                         Text("Spoken").font(.largeTitle.bold())
-                        Text("Local system-audio transcription. Capture the system mix; Spoken does not identify the source app.")
+                        Text("Local system-audio transcription through Handy. Capture the system mix; Spoken does not identify the source app.")
                             .foregroundStyle(.secondary)
                     }
                     Spacer()

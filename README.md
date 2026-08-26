@@ -74,43 +74,53 @@ no UI, preferences, archive, ASR model, or network behavior.
 
 `Spoken` observes the system mix without muting normal playback. Its real-time callback only copies
 samples into preallocated queue storage. A background worker downmixes/resamples to 16 kHz mono,
-atomically writes CAF chunks, then transcribes finalized chunks locally. The archive is under:
+atomically writes Handy-compatible WAV chunks, then transcribes finalized chunks locally. The archive is under:
 
 ```text
 ~/Library/Application Support/run.maria.spoken/
   archive.sqlite
-  sessions/YYYY/MM/DD/<session-id>/chunks/<sequence>.caf
+  sessions/YYYY/MM/DD/<session-id>/chunks/<sequence>.wav
   staging/<session-id>/
 ```
 
 The SQLite archive uses FTS5 for local transcript search. The frontmost app is stored only as a
 **session context hint**; Spoken does not claim it is the source of captured audio.
 
-### Local Parakeet runner
+### Handy + Parakeet local transcription
 
-Spoken deliberately does not bundle a model or contact a cloud service. In **Spoken → Settings**,
-set **Parakeet runner path** to an executable on your Mac. Spoken calls it with one argument: the
-absolute path of a finalized `.caf` chunk. The runner must write only this JSON object to stdout:
+Spoken integrates with [Handy](https://github.com/cjpais/Handy), an offline speech-to-text app.
+It does not bundle model weights or send audio to a network service.
 
-```json
-{
-  "modelVersion": "your-local-parakeet-model-version",
-  "languageCode": "en",
-  "segments": [
-    {
-      "id": "A-UUID",
-      "startOffset": 0.0,
-      "endOffset": 2.4,
-      "text": "words recognized from this chunk",
-      "confidence": 0.91
-    }
-  ]
-}
-```
+1. Install Handy and, in Handy, download **Parakeet V3** (`parakeet-tdt-0.6b-v3`).
+2. Build/run Spoken. It discovers Handy automatically at:
 
-`id` must be a UUID. `confidence` can be `null`. A nonzero exit status or invalid JSON leaves the
-local audio chunk marked **failed** for inspection; it never interrupts capture. An empty `segments`
-array marks the chunk **empty**, so it does not enter normal search results.
+   ```text
+   /Applications/Handy.app/Contents/MacOS/Handy
+   ```
+
+   If Handy lives elsewhere, set **Handy executable path** in Spoken Settings. The model ID is also
+   configurable there.
+
+3. When recording starts, Spoken validates Handy's local model registry. It writes each accepted
+   capture chunk as a **16 kHz, mono, signed-16-bit PCM WAV** file, then invokes:
+
+   ```sh
+   Handy --transcribe-file /absolute/path/to/chunk.wav \
+     --model parakeet-tdt-0.6b-v3 \
+     --json
+   ```
+
+Handy returns one text result for the whole chunk. Spoken stores it as one chunk-wide transcript
+segment, so search/playback lands at the start of the matching 10-second WAV. Exact word timings
+are intentionally deferred.
+
+V1 starts a separate Handy process for each chunk. This reloads the model each time and is less
+efficient than a persistent worker, but it is local, failure-isolated, and enough to prove the
+capture → Parakeet → archive journey. A later local worker protocol can preserve the same archive
+contract while keeping Parakeet warm.
+
+A Handy failure marks the WAV chunk as failed without interrupting capture. An empty Handy text
+result becomes an empty chunk and is excluded from normal search.
 
 ### Building both apps
 

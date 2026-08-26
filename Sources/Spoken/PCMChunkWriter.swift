@@ -3,7 +3,7 @@ import Foundation
 import SystemAudioCapture
 
 /// Normal-thread chunk assembler. Packets are already safely copied out of the real-time callback.
-/// It downmixes to mono and uses linear interpolation to produce Spoken's 16 kHz canonical CAF.
+/// It downmixes to mono and uses linear interpolation to produce Handy-compatible 16 kHz mono 16-bit PCM WAV.
 final class PCMChunkWriter: @unchecked Sendable {
     static let targetSampleRate = 16_000.0
     private let chunkDuration: TimeInterval
@@ -47,14 +47,17 @@ final class PCMChunkWriter: @unchecked Sendable {
 
     private func write(_ monoSamples: [Float], startedAt: Date, duration: TimeInterval) throws -> WrittenChunk {
         let id = UUID()
-        let partialURL = stagingDirectory.appendingPathComponent("\(sequence).partial.caf")
-        let finalURL = archiveDirectory.appendingPathComponent("\(sequence).caf")
+        let partialURL = stagingDirectory.appendingPathComponent("\(sequence).partial.wav")
+        let finalURL = archiveDirectory.appendingPathComponent("\(sequence).wav")
         sequence += 1
-        let format = AVAudioFormat(standardFormatWithSampleRate: Self.targetSampleRate, channels: 1)!
+        let format = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: Self.targetSampleRate, channels: 1, interleaved: false)!
         let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(monoSamples.count))!
         buffer.frameLength = AVAudioFrameCount(monoSamples.count)
-        monoSamples.withUnsafeBufferPointer { source in buffer.floatChannelData![0].update(from: source.baseAddress!, count: source.count) }
-        let file = try AVAudioFile(forWriting: partialURL, settings: format.settings, commonFormat: .pcmFormatFloat32, interleaved: false)
+        let destination = buffer.int16ChannelData![0]
+        for (index, sample) in monoSamples.enumerated() {
+            destination[index] = Int16((max(-1, min(1, sample)) * Float(Int16.max)).rounded())
+        }
+        let file = try AVAudioFile(forWriting: partialURL, settings: format.settings, commonFormat: .pcmFormatInt16, interleaved: false)
         try file.write(from: buffer)
         try FileManager.default.moveItem(at: partialURL, to: finalURL)
         return WrittenChunk(id: id, sequence: sequence - 1, startedAt: startedAt, endedAt: startedAt.addingTimeInterval(duration), url: finalURL)
