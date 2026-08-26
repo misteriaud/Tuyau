@@ -60,3 +60,78 @@ The test suite exercises real installed Audio Units and real Core Audio taps rat
 ## How it works
 
 Tuyau creates a Core Audio process tap on the system output, combines it with the real output device into an aggregate device, and hosts the selected AudioUnit directly inside a single `AudioDeviceIOProc` — one hardware-clocked I/O cycle per render, with no intermediate engine or ring buffer.
+
+## Apps and shared capture framework
+
+This repository now contains two independent macOS apps:
+
+- **Tuyau** — a menu-bar live Audio Unit effects host.
+- **Spoken** — a local-first system-mix recorder that creates a searchable speech archive.
+
+Both depend on **`SystemAudioCapture.framework`**. It owns the short-lived Core Audio process tap,
+private aggregate device, hardware callback timing, and a fixed-capacity PCM handoff queue. It has
+no UI, preferences, archive, ASR model, or network behavior.
+
+`Spoken` observes the system mix without muting normal playback. Its real-time callback only copies
+samples into preallocated queue storage. A background worker downmixes/resamples to 16 kHz mono,
+atomically writes CAF chunks, then transcribes finalized chunks locally. The archive is under:
+
+```text
+~/Library/Application Support/run.maria.spoken/
+  archive.sqlite
+  sessions/YYYY/MM/DD/<session-id>/chunks/<sequence>.caf
+  staging/<session-id>/
+```
+
+The SQLite archive uses FTS5 for local transcript search. The frontmost app is stored only as a
+**session context hint**; Spoken does not claim it is the source of captured audio.
+
+### Local Parakeet runner
+
+Spoken deliberately does not bundle a model or contact a cloud service. In **Spoken → Settings**,
+set **Parakeet runner path** to an executable on your Mac. Spoken calls it with one argument: the
+absolute path of a finalized `.caf` chunk. The runner must write only this JSON object to stdout:
+
+```json
+{
+  "modelVersion": "your-local-parakeet-model-version",
+  "languageCode": "en",
+  "segments": [
+    {
+      "id": "A-UUID",
+      "startOffset": 0.0,
+      "endOffset": 2.4,
+      "text": "words recognized from this chunk",
+      "confidence": 0.91
+    }
+  ]
+}
+```
+
+`id` must be a UUID. `confidence` can be `null`. A nonzero exit status or invalid JSON leaves the
+local audio chunk marked **failed** for inspection; it never interrupts capture. An empty `segments`
+array marks the chunk **empty**, so it does not enter normal search results.
+
+### Building both apps
+
+```sh
+brew install xcodegen
+xcodegen generate
+xcodebuild -project Tuyau.xcodeproj -scheme Tuyau -configuration Debug build
+xcodebuild -project Tuyau.xcodeproj -scheme Spoken -configuration Debug build
+```
+
+### Tests
+
+```sh
+xcodebuild -project Tuyau.xcodeproj -scheme Tuyau -destination 'platform=macOS' test
+xcodebuild -project Tuyau.xcodeproj -scheme Spoken -destination 'platform=macOS' test
+```
+
+The generic and Spoken tests are deterministic. Tuyau's real process-tap/Audio Unit integration
+tests require the app/test host to have macOS audio-capture permission and are opt-in:
+
+```sh
+TUYAU_RUN_REALTIME_AUDIO_TESTS=1 xcodebuild -project Tuyau.xcodeproj -scheme Tuyau \
+  -destination 'platform=macOS' test
+```

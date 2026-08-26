@@ -4,6 +4,18 @@ options:
   deploymentTarget:
     macOS: "14.4"
 targets:
+  SystemAudioCapture:
+    type: framework
+    platform: macOS
+    sources:
+      - path: Sources/SystemAudioCapture
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: run.maria.system-audio-capture
+        SWIFT_VERSION: "6.0"
+        CODE_SIGN_STYLE: Automatic
+        GENERATE_INFOPLIST_FILE: YES
+
   Tuyau:
     type: application
     platform: macOS
@@ -11,11 +23,6 @@ targets:
       - path: Sources/Tuyau
     info:
       path: Sources/Tuyau/Info.plist
-      properties:
-        NSAudioCaptureUsageDescription: "Tuyau captures system audio so it can be processed live through the selected Audio Unit plugin."
-        LSApplicationCategoryType: public.app-category.music
-        NSHumanReadableCopyright: ""
-        LSUIElement: true
     settings:
       base:
         MARKETING_VERSION: "0.1"
@@ -24,6 +31,28 @@ targets:
         SWIFT_VERSION: "6.0"
         CODE_SIGN_STYLE: Automatic
         GENERATE_INFOPLIST_FILE: NO
+    dependencies:
+      - target: SystemAudioCapture
+
+  Spoken:
+    type: application
+    platform: macOS
+    sources:
+      - path: Sources/Spoken
+    info:
+      path: Sources/Spoken/Info.plist
+    settings:
+      base:
+        MARKETING_VERSION: "0.1"
+        CURRENT_PROJECT_VERSION: "1"
+        PRODUCT_BUNDLE_IDENTIFIER: run.maria.spoken
+        SWIFT_VERSION: "6.0"
+        CODE_SIGN_STYLE: Automatic
+        GENERATE_INFOPLIST_FILE: NO
+        OTHER_LDFLAGS: "$(inherited) -lsqlite3"
+    dependencies:
+      - target: SystemAudioCapture
+
   TuyauTests:
     type: bundle.unit-test
     platform: macOS
@@ -36,12 +65,52 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
     dependencies:
       - target: Tuyau
+      - target: SystemAudioCapture
+
+  SystemAudioCaptureTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: Tests/SystemAudioCaptureTests
+    settings:
+      base:
+        SWIFT_VERSION: "6.0"
+        CODE_SIGN_STYLE: Automatic
+        GENERATE_INFOPLIST_FILE: YES
+    dependencies:
+      - target: SystemAudioCapture
+
+  SpokenTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: Tests/SpokenTests
+    settings:
+      base:
+        SWIFT_VERSION: "6.0"
+        CODE_SIGN_STYLE: Automatic
+        GENERATE_INFOPLIST_FILE: YES
+        OTHER_LDFLAGS: "$(inherited) -lsqlite3"
+    dependencies:
+      - target: Spoken
+      - target: SystemAudioCapture
 schemes:
   Tuyau:
     build:
       targets:
         Tuyau: all
         TuyauTests: [test]
+        SystemAudioCaptureTests: [test]
     test:
       targets:
         - TuyauTests
+        - SystemAudioCaptureTests
+
+  Spoken:
+    build:
+      targets:
+        Spoken: all
+        SpokenTests: [test]
+    test:
+      targets:
+        - SpokenTests
