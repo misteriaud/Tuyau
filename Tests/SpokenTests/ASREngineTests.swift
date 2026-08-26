@@ -25,28 +25,40 @@ final class ASREngineTests: XCTestCase {
         }
     }
 
-    func testUsesHandyFileCLIAndMapsChunkWideSegment() async throws {
+    func testUsesHandySelectedModelWhenNoOverrideIsSet() async throws {
         let argumentsURL = rootURL.appendingPathComponent("arguments.txt")
         let executableURL = try makeFakeHandy(argumentsURL: argumentsURL)
         let wavURL = rootURL.appendingPathComponent("spoken.wav")
         try Data("RIFF".utf8).write(to: wavURL)
-        let engine = HandyASREngine(executableURL: executableURL, modelID: "parakeet-tdt-0.6b-v3")
 
-        let result = try await engine.transcribe(audioURL: wavURL, duration: 9.5)
+        let result = try await HandyASREngine(executableURL: executableURL, modelID: nil).transcribe(audioURL: wavURL, duration: 9.5)
 
-        XCTAssertEqual(result.modelVersion, "parakeet-tdt-0.6b-v3")
+        XCTAssertEqual(result.modelVersion, "parakeet-unified-en-0.6b")
         XCTAssertEqual(result.languageCode, "und")
         XCTAssertEqual(result.text, "the launch decision is Tuesday")
         XCTAssertEqual(result.segments.first?.startOffset, 0)
         XCTAssertEqual(result.segments.first?.endOffset, 9.5)
         let arguments = try String(contentsOf: argumentsURL)
+        XCTAssertEqual(arguments, "--transcribe-file\n\(wavURL.path)\n--json\n")
+    }
+
+    func testAddsModelFlagOnlyForExplicitOverride() async throws {
+        let argumentsURL = rootURL.appendingPathComponent("arguments.txt")
+        let executableURL = try makeFakeHandy(argumentsURL: argumentsURL)
+        let wavURL = rootURL.appendingPathComponent("spoken.wav")
+        try Data("RIFF".utf8).write(to: wavURL)
+
+        _ = try await HandyASREngine(executableURL: executableURL, modelID: "parakeet-tdt-0.6b-v3").transcribe(audioURL: wavURL, duration: 1)
+        let arguments = try String(contentsOf: argumentsURL)
         XCTAssertEqual(arguments, "--transcribe-file\n\(wavURL.path)\n--model\nparakeet-tdt-0.6b-v3\n--json\n")
     }
 
-    func testChecksSelectedModelFromHandyRegistry() async throws {
+    func testChecksOnlyAnExplicitModelOverride() async throws {
         let executableURL = try makeFakeHandy(argumentsURL: rootURL.appendingPathComponent("arguments.txt"))
-        let installed = try await HandyASREngine(executableURL: executableURL, modelID: "parakeet-tdt-0.6b-v3").isSelectedModelInstalled()
-        let missing = try await HandyASREngine(executableURL: executableURL, modelID: "not-installed").isSelectedModelInstalled()
+        let defaultMode = try await HandyASREngine(executableURL: executableURL, modelID: nil).isModelOverrideInstalled()
+        let installed = try await HandyASREngine(executableURL: executableURL, modelID: "parakeet-tdt-0.6b-v3").isModelOverrideInstalled()
+        let missing = try await HandyASREngine(executableURL: executableURL, modelID: "not-installed").isModelOverrideInstalled()
+        XCTAssertTrue(defaultMode)
         XCTAssertTrue(installed)
         XCTAssertFalse(missing)
     }
@@ -59,7 +71,7 @@ final class ASREngineTests: XCTestCase {
             if [ "$1" = "--list-models" ]; then
               printf '%s' '[{"id":"parakeet-tdt-0.6b-v3","isDownloaded":true},{"id":"not-installed","isDownloaded":false}]'
             else
-              printf '%s' '{"model":"parakeet-tdt-0.6b-v3","text":"the launch decision is Tuesday"}'
+              printf '%s' '{"model":"parakeet-unified-en-0.6b","text":"the launch decision is Tuesday"}'
             fi
             """
         try script.write(to: executableURL, atomically: true, encoding: .utf8)

@@ -2,7 +2,8 @@ import SwiftUI
 
 struct SpokenSettingsView: View {
     @AppStorage("Spoken.handyExecutablePath") private var executablePath = ""
-    @AppStorage("Spoken.handyModelID") private var modelID = HandyASREngine.defaultModelID
+    /// Blank means “use the model currently selected in Handy.”
+    @AppStorage("Spoken.handyModelID") private var modelID = ""
 
     var body: some View {
         Form {
@@ -12,9 +13,9 @@ struct SpokenSettingsView: View {
                 .foregroundStyle(.secondary)
 
             TextField("Handy executable path (optional)", text: $executablePath)
-            TextField("Handy model ID", text: $modelID)
+            TextField("Model override (optional)", text: $modelID)
 
-            Text("Install the selected model in Handy first. Spoken requires 16 kHz mono 16-bit WAV and writes that format automatically. Handy returns chunk-level text; word timestamps are not available in this first integration.")
+            Text("Leave the override blank to use Handy’s current selected model, including future defaults such as Parakeet Unified. Set an override only to pin Spoken to a specific installed Handy model. Spoken requires 16 kHz mono 16-bit WAV and writes that format automatically. Handy returns chunk-level text; word timestamps are not available in this first integration.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }

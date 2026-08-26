@@ -2,7 +2,7 @@ import XCTest
 @testable import Spoken
 
 /// Opt-in validation of the installed Handy + Parakeet model. It never contacts a network service.
-/// Run with SPOKEN_RUN_HANDY_INTEGRATION_TESTS=1 after installing Handy and Parakeet V3.
+/// Run with SPOKEN_RUN_HANDY_INTEGRATION_TESTS=1 after installing Handy and any local model.
 final class HandyIntegrationTests: XCTestCase {
     override func setUpWithError() throws {
         try XCTSkipUnless(

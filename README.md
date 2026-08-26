@@ -91,24 +91,26 @@ The SQLite archive uses FTS5 for local transcript search. The frontmost app is s
 Spoken integrates with [Handy](https://github.com/cjpais/Handy), an offline speech-to-text app.
 It does not bundle model weights or send audio to a network service.
 
-1. Install Handy and, in Handy, download **Parakeet V3** (`parakeet-tdt-0.6b-v3`).
+1. Install Handy and select/download the model you want in Handy—for example, its current Parakeet Unified default.
 2. Build/run Spoken. It discovers Handy automatically at:
 
    ```text
    /Applications/Handy.app/Contents/MacOS/Handy
    ```
 
-   If Handy lives elsewhere, set **Handy executable path** in Spoken Settings. The model ID is also
-   configurable there.
+   If Handy lives elsewhere, set **Handy executable path** in Spoken Settings. Leave Spoken's
+   **Model override** blank to use the model currently selected in Handy. This is the default and
+   follows Handy as its model defaults change. Set an override only to pin Spoken to a specific
+   installed Handy model.
 
-3. When recording starts, Spoken validates Handy's local model registry. It writes each accepted
-   capture chunk as a **16 kHz, mono, signed-16-bit PCM WAV** file, then invokes:
+3. When recording starts, Spoken writes each accepted capture chunk as a **16 kHz, mono,
+   signed-16-bit PCM WAV** file, then invokes Handy's selected model:
 
    ```sh
-   Handy --transcribe-file /absolute/path/to/chunk.wav \
-     --model parakeet-tdt-0.6b-v3 \
-     --json
+   Handy --transcribe-file /absolute/path/to/chunk.wav --json
    ```
+
+   With an explicit Spoken override, it adds `--model <model-id>` to that command.
 
 Handy returns one text result for the whole chunk. Spoken stores it as one chunk-wide transcript
 segment, so search/playback lands at the start of the matching 10-second WAV. Exact word timings

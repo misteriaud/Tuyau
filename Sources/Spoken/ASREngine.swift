@@ -28,18 +28,25 @@ enum ASRError: Error, LocalizedError, Equatable {
 /// signed-16-bit PCM WAV and emits one text result for the whole file. Spoken turns that text into
 /// one chunk-wide segment; exact word timings remain a later enhancement.
 struct HandyASREngine: ASREngine {
-    static let defaultModelID = "parakeet-tdt-0.6b-v3"
     static let bundledExecutableURL = URL(fileURLWithPath: "/Applications/Handy.app/Contents/MacOS/Handy")
 
     let executableURL: URL?
-    let modelID: String
+    /// `nil` means use Handy's persisted selected model. A nonempty value is an explicit Spoken
+    /// override, useful for pinning an archive workflow to a particular Handy model.
+    let modelID: String?
 
     init(
         executableURL: URL? = HandyASREngine.configuredExecutableURL(),
-        modelID: String = UserDefaults.standard.string(forKey: "Spoken.handyModelID") ?? HandyASREngine.defaultModelID
+        modelID: String? = HandyASREngine.configuredModelOverride()
     ) {
         self.executableURL = executableURL
-        self.modelID = modelID
+        self.modelID = modelID?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty
+    }
+
+    static func configuredModelOverride() -> String? {
+        UserDefaults.standard.string(forKey: "Spoken.handyModelID")?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .nonEmpty
     }
 
     static func configuredExecutableURL() -> URL? {
@@ -53,9 +60,12 @@ struct HandyASREngine: ASREngine {
         guard let executableURL, FileManager.default.isExecutableFile(atPath: executableURL.path) else {
             throw ASRError.handyNotFound
         }
+        var arguments = ["--transcribe-file", audioURL.path]
+        if let modelID { arguments += ["--model", modelID] }
+        arguments.append("--json")
         let response: HandyFileTranscriptionResponse = try await run(
             executableURL: executableURL,
-            arguments: ["--transcribe-file", audioURL.path, "--model", modelID, "--json"]
+            arguments: arguments
         )
         let text = response.text.trimmingCharacters(in: .whitespacesAndNewlines)
         return ASRResult(
@@ -67,12 +77,14 @@ struct HandyASREngine: ASREngine {
         )
     }
 
-    /// Checks the installed model registry before starting a recording. Handy keeps stdout as JSON
-    /// in headless mode, so this remains safe to call from app code without parsing log noise.
-    func isSelectedModelInstalled() async throws -> Bool {
+    /// Checks an explicit override before recording. Handy does not expose its persisted selected
+    /// model through this CLI response, so default mode intentionally lets Handy validate its own
+    /// selected model during the first transcription.
+    func isModelOverrideInstalled() async throws -> Bool {
         guard let executableURL, FileManager.default.isExecutableFile(atPath: executableURL.path) else {
             throw ASRError.handyNotFound
         }
+        guard let modelID else { return true }
         let models: [HandyModelInfo] = try await run(executableURL: executableURL, arguments: ["--list-models", "--json"])
         return models.contains { $0.id == modelID && $0.isDownloaded }
     }
@@ -110,4 +122,8 @@ private struct HandyFileTranscriptionResponse: Decodable, Sendable {
 private struct HandyModelInfo: Decodable, Sendable {
     let id: String
     let isDownloaded: Bool
+}
+
+private extension String {
+    var nonEmpty: String? { isEmpty ? nil : self }
 }

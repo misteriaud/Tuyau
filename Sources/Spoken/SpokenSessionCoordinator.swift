@@ -34,7 +34,7 @@ final class SpokenSessionCoordinator {
         if let preflight {
             self.preflight = preflight
         } else if let handy = asr as? HandyASREngine {
-            self.preflight = { try await handy.isSelectedModelInstalled() }
+            self.preflight = { try await handy.isModelOverrideInstalled() }
         } else {
             self.preflight = nil
         }
@@ -50,7 +50,7 @@ final class SpokenSessionCoordinator {
         Task {
             do {
                 if let preflight, !(try await preflight()) {
-                    throw ASRError.selectedModelUnavailable((asr as? HandyASREngine)?.modelID ?? HandyASREngine.defaultModelID)
+                    throw ASRError.selectedModelUnavailable((asr as? HandyASREngine)?.modelID ?? "configured override")
                 }
                 let id = UUID()
                 let now = Date()
