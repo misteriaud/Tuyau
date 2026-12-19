@@ -32,6 +32,12 @@ final class AppCoordinator {
         self.favoritePluginIDs = FavoritePluginsStore.load(from: defaults)
         self.pluginWindowShortcut = PluginWindowShortcutStore.load(from: defaults)
         pluginWindowController.isPinned = isPluginWindowPinned
+        // The plugin window's view holds a reference to the hosted AudioUnit, so close it before
+        // the engine disposes that AudioUnit (only relevant on a failed device-switch rebuild —
+        // load/unload already close the window explicitly before stopping).
+        liveEngine.onWillDisposeAudioUnit = { [weak self] in
+            self?.pluginWindowController.close()
+        }
         applyPluginWindowShortcut()
     }
 

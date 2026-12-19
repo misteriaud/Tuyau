@@ -15,6 +15,7 @@ It lives entirely in the menu bar — no Dock icon, no main window cluttering yo
 - **Adjustable buffer size.** A dropdown lets you trade latency for stability — smaller buffers react faster but are more likely to glitch under load, bigger buffers are safer but add a bit of delay. Pick whatever suits your machine.
 - **A keyboard shortcut to show/hide the plugin window.** Set any key combo you like (from the picker), and use it to pop the plugin's window open or closed from anywhere, without touching the mouse.
 - **Pin the plugin window.** A right-click option keeps the plugin's window floating on top of everything else, so it doesn't get buried when you click into another app.
+- **Follows your output device.** Switch from speakers to headphones (or any other output) and Tuyau rebuilds its routing around the newly selected device automatically, keeping your plugin and its settings loaded.
 
 ## Requirements
 
