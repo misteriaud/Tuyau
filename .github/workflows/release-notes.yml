@@ -1,0 +1,49 @@
+name: Release Notes
+
+on:
+  pull_request:
+
+jobs:
+  release-notes:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          # reno scans tags and history to group notes by release.
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install reno
+        run: pip install reno
+
+      - name: Lint release notes
+        run: reno lint
+
+      - name: Require a release note for source changes
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+        run: |
+          if [[ ",${PR_LABELS}," == *",skip-release-notes,"* ]]; then
+            echo "Release note check skipped via the 'skip-release-notes' label."
+            exit 0
+          fi
+
+          if git diff --quiet "$BASE_SHA"...HEAD -- Sources; then
+            echo "No changes under Sources/; no release note required."
+            exit 0
+          fi
+
+          added_notes=$(git diff --name-only --diff-filter=A "$BASE_SHA"...HEAD -- 'releasenotes/notes/*.yaml')
+          if [[ -z "$added_notes" ]]; then
+            echo "::error::This PR changes Sources/ but does not add a releasenotes/notes/*.yaml entry. Run 'reno new <slug>' and fill it in (or apply the 'skip-release-notes' label if the change is not user-visible)."
+            exit 1
+          fi
+
+          echo "Found release note(s):"
+          echo "$added_notes"
