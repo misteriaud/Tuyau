@@ -36,9 +36,10 @@ extension AudioObjectID {
         return objectID
     }
 
-    /// `kAudioHardwarePropertyDefaultSystemOutputDevice`, called on the system object.
-    static func readDefaultSystemOutputDevice() throws -> AudioDeviceID {
-        try AudioObjectID.system.read(kAudioHardwarePropertyDefaultSystemOutputDevice, defaultValue: AudioDeviceID.unknown)
+    /// `kAudioHardwarePropertyDefaultOutputDevice`, called on the system object — the output
+    /// device the user has selected as their main output (Control Center / Sound settings).
+    static func readDefaultOutputDevice() throws -> AudioDeviceID {
+        try AudioObjectID.system.read(kAudioHardwarePropertyDefaultOutputDevice, defaultValue: AudioDeviceID.unknown)
     }
 
     func readDeviceUID() throws -> String {

@@ -12,6 +12,11 @@ import OSLog
 /// (steady drift, then a bulk correction), audible as click/dropout artifacts. Processing input
 /// directly into output within one hardware-clocked IOProc cycle removes the clock-drift problem
 /// by construction, matching how real shipped system-audio-mixer projects solve this exact problem.
+///
+/// Follows the system default output device: an aggregate device is permanently bound to the
+/// output device it was created with, so when the user switches output (speakers → headphones,
+/// etc.) the tap + aggregate routing is rebuilt around the new device while the same AudioUnit
+/// instance stays alive — preserving the plugin's parameters and any open plugin UI window.
 @Observable
 final class LiveEffectHost: @unchecked Sendable {
     private let logger = Logger(subsystem: "Tuyau", category: "LiveEffectHost")
@@ -23,6 +28,9 @@ final class LiveEffectHost: @unchecked Sendable {
     /// read from tests/diagnostics after stopping.
     private(set) var renderCallCount = 0
     private(set) var renderErrorCount = 0
+    /// Incremented every time the routing is rebuilt to follow a default-output-device change —
+    /// lets tests/diagnostics confirm a device switch actually triggered a rebuild.
+    private(set) var routingRebuildCount = 0
     /// Peak sample magnitude actually observed at each stage — the direct answer to "is there
     /// real, non-silent audio here", as opposed to just "did the call return noErr".
     private(set) var maxInputPeak: Float = 0
@@ -48,6 +56,26 @@ final class LiveEffectHost: @unchecked Sendable {
     /// separate one, so tweaking a control there audibly affects what's playing immediately.
     private(set) var audioUnit: AudioUnit?
 
+    /// UID of the output device the current aggregate device is routed to; updated when the
+    /// host follows a change of the system's default output device.
+    private(set) var outputDeviceUID: String?
+
+    /// Remembered so a default-output-device change can rebuild the routing around the same
+    /// AudioUnit (keeping the user's plugin parameters and open plugin UI window intact).
+    private var currentEffect: AudioComponentDescription?
+    private var currentBufferFrameSize: UInt32 = 4096
+    private var tapUUID: UUID?
+    private var auConfiguredFormat: AudioStreamBasicDescription?
+
+    private let outputDeviceMonitor: DefaultOutputDeviceChangeMonitoring
+
+    /// Called on the main actor immediately before the host disposes its AudioUnit. A plugin UI
+    /// window's view holds a reference to that AudioUnit, so it must be closed first (the same
+    /// ordering `AppCoordinator.loadPlugin`/`unloadPlugin` already follow). Needed because a
+    /// failed device-switch rebuild is another path that disposes the AudioUnit while a window
+    /// may still be open.
+    var onWillDisposeAudioUnit: (@MainActor @Sendable () -> Void)?
+
     /// Non-interleaved scratch buffers the AU renders into/reads from — AVFoundation/AudioUnit's
     /// conventional format, whereas the tap's own format is interleaved (confirmed empirically),
     /// so these exist purely to relay/deinterleave within a single I/O cycle, not to convert
@@ -62,11 +90,18 @@ final class LiveEffectHost: @unchecked Sendable {
     fileprivate var pendingInput: UnsafePointer<AudioBufferList>?
     fileprivate var pendingFrameCount: UInt32 = 0
 
+    /// `outputDeviceMonitor` is injectable so tests can exercise the device-switch notification
+    /// wiring without changing the Mac's real default output device.
+    init(outputDeviceMonitor: DefaultOutputDeviceChangeMonitoring = DefaultOutputDeviceMonitor()) {
+        self.outputDeviceMonitor = outputDeviceMonitor
+    }
+
     func start(effect componentDescription: AudioComponentDescription, bufferFrameSize: UInt32 = 4096) {
         guard !isRunning else { return }
         errorMessage = nil
         renderCallCount = 0
         renderErrorCount = 0
+        routingRebuildCount = 0
         maxInputPeak = 0
         maxAUOutputPeak = 0
         maxWrittenOutputPeak = 0
@@ -74,6 +109,8 @@ final class LiveEffectHost: @unchecked Sendable {
         inputCallbackInvocationCount = 0
         renderSampleTime = 0
         loggedOutputLayout = false
+        currentEffect = componentDescription
+        currentBufferFrameSize = bufferFrameSize
 
         do {
             try startOrThrow(effect: componentDescription, bufferFrameSize: bufferFrameSize)
@@ -85,22 +122,69 @@ final class LiveEffectHost: @unchecked Sendable {
     }
 
     private func startOrThrow(effect componentDescription: AudioComponentDescription, bufferFrameSize: UInt32) throws {
+        try createTap()
+        let newOutputDeviceUID = try createAggregateDevice(bufferFrameSize: bufferFrameSize)
+        allocateScratchBuffers(channelCount: Int(tapFormat.mChannelsPerFrame))
+
+        var searchDescription = componentDescription
+        guard let component = AudioComponentFindNext(nil, &searchDescription) else {
+            throw "Audio component not found"
+        }
+        var unit: AudioUnit?
+        let instantiateStatus = AudioComponentInstanceNew(component, &unit)
+        guard instantiateStatus == noErr, let unit else {
+            throw "Failed to instantiate audio unit (status \(instantiateStatus))"
+        }
+
+        let auFormat = Self.makeAUFormat(from: tapFormat)
+        do {
+            try configureAudioUnit(unit, format: auFormat)
+            let initStatus = AudioUnitInitialize(unit)
+            guard initStatus == noErr else { throw "Failed to initialize audio unit (status \(initStatus))" }
+        } catch {
+            AudioComponentInstanceDispose(unit)
+            throw error
+        }
+        audioUnit = unit
+        auConfiguredFormat = auFormat
+
+        try startDeviceIOProc()
+
+        outputDeviceUID = newOutputDeviceUID
+        isRunning = true
+        logger.info("Live effect host started (tap #\(self.tapID), aggregate #\(self.aggregateDeviceID), output \(newOutputDeviceUID, privacy: .public), format \(String(describing: self.tapFormat)))")
+
+        outputDeviceMonitor.startObserving { [weak self] in
+            self?.defaultOutputDeviceDidChange()
+        }
+    }
+
+    /// Creates the system-audio process tap (everything except this app's own output) and reads
+    /// its stream format — the only source of the sample rate/channel layout the AU is configured
+    /// for.
+    private func createTap() throws {
         let ownProcessObjectID = try AudioObjectID.translatePIDToProcessObject(pid: ProcessInfo.processInfo.processIdentifier)
 
         let tapDescription = CATapDescription(stereoGlobalTapButExcludeProcesses: [ownProcessObjectID])
-        tapDescription.uuid = UUID()
+        let uuid = UUID()
+        tapDescription.uuid = uuid
         tapDescription.muteBehavior = .muted
         tapDescription.isPrivate = true
 
         var newTapID: AudioObjectID = .unknown
-        var err = AudioHardwareCreateProcessTap(tapDescription, &newTapID)
+        let err = AudioHardwareCreateProcessTap(tapDescription, &newTapID)
         guard err == noErr else { throw "Failed to create process tap (status \(err))" }
         tapID = newTapID
+        tapUUID = uuid
+        tapFormat = try newTapID.readTapStreamBasicDescription()
+    }
 
-        let streamDescription = try newTapID.readTapStreamBasicDescription()
-        tapFormat = streamDescription
+    /// Creates the aggregate device that combines the current tap with the currently selected
+    /// default output device as its main sub-device, and returns that device's UID.
+    private func createAggregateDevice(bufferFrameSize: UInt32) throws -> String {
+        guard let tapUUID else { throw "No tap UUID available for aggregate device" }
 
-        let systemOutputID = try AudioObjectID.readDefaultSystemOutputDevice()
+        let systemOutputID = try AudioObjectID.readDefaultOutputDevice()
         let outputUID = try systemOutputID.readDeviceUID()
 
         let aggregateDescription: [String: Any] = [
@@ -116,22 +200,25 @@ final class LiveEffectHost: @unchecked Sendable {
             kAudioAggregateDeviceTapListKey: [
                 [
                     kAudioSubTapDriftCompensationKey: true,
-                    kAudioSubTapUIDKey: tapDescription.uuid.uuidString
+                    kAudioSubTapUIDKey: tapUUID.uuidString
                 ]
             ]
         ]
 
         var newAggregateDeviceID: AudioObjectID = .unknown
-        err = AudioHardwareCreateAggregateDevice(aggregateDescription as CFDictionary, &newAggregateDeviceID)
+        let err = AudioHardwareCreateAggregateDevice(aggregateDescription as CFDictionary, &newAggregateDeviceID)
         guard err == noErr else { throw "Failed to create aggregate device (status \(err))" }
         aggregateDeviceID = newAggregateDeviceID
 
         try newAggregateDeviceID.setBufferFrameSize(bufferFrameSize)
+        return outputUID
+    }
 
-        // Scratch buffers sized generously above the requested IO buffer size — the actual
-        // per-cycle frame count is read from inInputData each callback, never assumed.
-        maxFrameCount = Int(bufferFrameSize) * 2
-        let channelCount = Int(streamDescription.mChannelsPerFrame)
+    /// Scratch buffers sized generously above the requested IO buffer size — the actual per-cycle
+    /// frame count is read from inInputData each callback, never assumed.
+    private func allocateScratchBuffers(channelCount: Int) {
+        freeScratchBuffers()
+        maxFrameCount = Int(currentBufferFrameSize) * 2
         channelStorage = (0..<channelCount).map { _ in UnsafeMutablePointer<Float>.allocate(capacity: maxFrameCount) }
 
         let inputList = AudioBufferList.allocate(maximumBuffers: channelCount)
@@ -143,62 +230,162 @@ final class LiveEffectHost: @unchecked Sendable {
         }
         auInputBuffers = inputList
         auOutputBuffers = outputList
+    }
 
-        // Non-interleaved Float32 is the conventional AudioUnit-facing format; the tap's own
-        // format is interleaved, so this is what the (de)interleaving above bridges to/from.
-        var auFormat = AudioStreamBasicDescription(
-            mSampleRate: streamDescription.mSampleRate,
+    private func freeScratchBuffers() {
+        if let auOutputBuffers {
+            for buffer in auOutputBuffers {
+                buffer.mData?.deallocate()
+            }
+            auOutputBuffers.unsafeMutablePointer.deallocate()
+        }
+        if let auInputBuffers {
+            auInputBuffers.unsafeMutablePointer.deallocate()
+        }
+        auInputBuffers = nil
+        auOutputBuffers = nil
+        channelStorage.forEach { $0.deallocate() }
+        channelStorage = []
+    }
+
+    /// Non-interleaved Float32 is the conventional AudioUnit-facing format; the tap's own format
+    /// is interleaved (confirmed empirically), so this is what the (de)interleaving in
+    /// `render`/`supplyInput` bridges to/from.
+    private static func makeAUFormat(from tapFormat: AudioStreamBasicDescription) -> AudioStreamBasicDescription {
+        AudioStreamBasicDescription(
+            mSampleRate: tapFormat.mSampleRate,
             mFormatID: kAudioFormatLinearPCM,
             mFormatFlags: kAudioFormatFlagIsFloat | kAudioFormatFlagIsNonInterleaved | kAudioFormatFlagIsPacked,
             mBytesPerPacket: 4,
             mFramesPerPacket: 1,
             mBytesPerFrame: 4,
-            mChannelsPerFrame: streamDescription.mChannelsPerFrame,
+            mChannelsPerFrame: tapFormat.mChannelsPerFrame,
             mBitsPerChannel: 32,
             mReserved: 0
         )
+    }
 
-        var searchDescription = componentDescription
-        guard let component = AudioComponentFindNext(nil, &searchDescription) else {
-            throw "Audio component not found"
-        }
-        var unit: AudioUnit?
-        err = AudioComponentInstanceNew(component, &unit)
-        guard err == noErr, let unit else { throw "Failed to instantiate audio unit (status \(err))" }
+    private static func formatsMatch(_ lhs: AudioStreamBasicDescription?, _ rhs: AudioStreamBasicDescription) -> Bool {
+        guard let lhs else { return false }
+        return lhs.mSampleRate == rhs.mSampleRate
+            && lhs.mChannelsPerFrame == rhs.mChannelsPerFrame
+            && lhs.mFormatID == rhs.mFormatID
+            && lhs.mFormatFlags == rhs.mFormatFlags
+    }
 
-        err = AudioUnitSetProperty(unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 0, &auFormat, UInt32(MemoryLayout<AudioStreamBasicDescription>.size))
-        guard err == noErr else { AudioComponentInstanceDispose(unit); throw "Failed to set AU input format (status \(err))" }
-        err = AudioUnitSetProperty(unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, 0, &auFormat, UInt32(MemoryLayout<AudioStreamBasicDescription>.size))
-        guard err == noErr else { AudioComponentInstanceDispose(unit); throw "Failed to set AU output format (status \(err))" }
+    private func configureAudioUnit(_ unit: AudioUnit, format auFormat: AudioStreamBasicDescription) throws {
+        var format = auFormat
+        var err = AudioUnitSetProperty(unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 0, &format, UInt32(MemoryLayout<AudioStreamBasicDescription>.size))
+        guard err == noErr else { throw "Failed to set AU input format (status \(err))" }
+        err = AudioUnitSetProperty(unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, 0, &format, UInt32(MemoryLayout<AudioStreamBasicDescription>.size))
+        guard err == noErr else { throw "Failed to set AU output format (status \(err))" }
 
         var renderCallback = AURenderCallbackStruct(
             inputProc: liveEffectHostInputCallback,
             inputProcRefCon: Unmanaged.passUnretained(self).toOpaque()
         )
         err = AudioUnitSetProperty(unit, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, 0, &renderCallback, UInt32(MemoryLayout<AURenderCallbackStruct>.size))
-        guard err == noErr else { AudioComponentInstanceDispose(unit); throw "Failed to set AU render callback (status \(err))" }
+        guard err == noErr else { throw "Failed to set AU render callback (status \(err))" }
 
         // Must be set before AudioUnitInitialize, or the AU defaults to a much smaller slice
         // size (observed 1156 frames) and rejects any AudioUnitRender call asking for more —
         // kAudioUnitErr_TooManyFramesToProcess.
         var maxFrames = UInt32(maxFrameCount)
         err = AudioUnitSetProperty(unit, kAudioUnitProperty_MaximumFramesPerSlice, kAudioUnitScope_Global, 0, &maxFrames, UInt32(MemoryLayout<UInt32>.size))
-        guard err == noErr else { AudioComponentInstanceDispose(unit); throw "Failed to set max frames per slice (status \(err))" }
+        guard err == noErr else { throw "Failed to set max frames per slice (status \(err))" }
+    }
 
-        err = AudioUnitInitialize(unit)
-        guard err == noErr else { AudioComponentInstanceDispose(unit); throw "Failed to initialize audio unit (status \(err))" }
-        audioUnit = unit
-
+    private func startDeviceIOProc() throws {
         var newDeviceProcID: AudioDeviceIOProcID?
-        err = AudioDeviceCreateIOProcID(aggregateDeviceID, liveEffectHostIOProc, Unmanaged.passUnretained(self).toOpaque(), &newDeviceProcID)
+        let err = AudioDeviceCreateIOProcID(aggregateDeviceID, liveEffectHostIOProc, Unmanaged.passUnretained(self).toOpaque(), &newDeviceProcID)
         guard err == noErr, let procID = newDeviceProcID else { throw "Failed to create device IO proc (status \(err))" }
         deviceProcID = procID
 
-        err = AudioDeviceStart(aggregateDeviceID, procID)
-        guard err == noErr else { throw "Failed to start aggregate device (status \(err))" }
+        let startErr = AudioDeviceStart(aggregateDeviceID, procID)
+        guard startErr == noErr else { throw "Failed to start aggregate device (status \(startErr))" }
+    }
 
-        isRunning = true
-        logger.info("Live effect host started (tap #\(newTapID), aggregate #\(newAggregateDeviceID), format \(String(describing: streamDescription)))")
+    /// Stops and destroys the device IOProc, aggregate device and process tap — everything
+    /// tied to the current output device + tap format — while leaving the AudioUnit, its
+    /// configured state and scratch buffers alone for a rebuild around a new output device.
+    private func tearDownRouting() {
+        if aggregateDeviceID.isValid {
+            if let deviceProcID {
+                var err = AudioDeviceStop(aggregateDeviceID, deviceProcID)
+                if err != noErr { logger.warning("Failed to stop aggregate device (status \(err))") }
+                err = AudioDeviceDestroyIOProcID(aggregateDeviceID, deviceProcID)
+                if err != noErr { logger.warning("Failed to destroy IO proc (status \(err))") }
+                self.deviceProcID = nil
+            }
+            let err = AudioHardwareDestroyAggregateDevice(aggregateDeviceID)
+            if err != noErr { logger.warning("Failed to destroy aggregate device (status \(err))") }
+            aggregateDeviceID = .unknown
+        }
+
+        if tapID.isValid {
+            let err = AudioHardwareDestroyProcessTap(tapID)
+            if err != noErr { logger.warning("Failed to destroy process tap (status \(err))") }
+            tapID = .unknown
+        }
+        tapUUID = nil
+    }
+
+    /// Rebuilds the tap + aggregate routing against the currently selected default output
+    /// device while keeping the same AudioUnit instance (so plugin parameters and an open plugin
+    /// UI window survive the switch). Internal rather than private so tests can exercise the
+    /// device-switch path without changing the Mac's real default output device.
+    func rebuildRoutingForDeviceSwitch() throws {
+        // An aggregate device is permanently bound to the output device it was created with, so
+        // following a device switch means tearing the old routing down and creating new routing.
+        tearDownRouting()
+
+        try createTap()
+        if channelStorage.count != Int(tapFormat.mChannelsPerFrame) {
+            allocateScratchBuffers(channelCount: Int(tapFormat.mChannelsPerFrame))
+        }
+        let newOutputDeviceUID = try createAggregateDevice(bufferFrameSize: currentBufferFrameSize)
+
+        // The new output device (seen through the tap's format) may run at a different sample
+        // rate or channel count than the old one; the AU has to be told about the new format,
+        // which needs an uninitialize/reinitialize cycle. It's the same instance, so the user's
+        // plugin parameters and any open plugin view keep working.
+        if let audioUnit {
+            let newFormat = Self.makeAUFormat(from: tapFormat)
+            if !Self.formatsMatch(auConfiguredFormat, newFormat) {
+                AudioUnitUninitialize(audioUnit)
+                try configureAudioUnit(audioUnit, format: newFormat)
+                let status = AudioUnitInitialize(audioUnit)
+                guard status == noErr else { throw "Failed to reinitialize audio unit (status \(status))" }
+                auConfiguredFormat = newFormat
+            }
+        }
+
+        try startDeviceIOProc()
+        outputDeviceUID = newOutputDeviceUID
+        // The new aggregate device starts a fresh stream time base; reset the render sample time
+        // so the first render pass against it doesn't look like a continuation of the old one.
+        renderSampleTime = 0
+        routingRebuildCount += 1
+        logger.info("Rebuilt live effect routing for output device \(newOutputDeviceUID, privacy: .public)")
+    }
+
+    /// System default output device changed while running: rebuild routing around the new device.
+    /// Notifications that resolve to the same UID we're already routed to (duplicates, or a
+    /// property notification that didn't actually change the output) are ignored.
+    private func defaultOutputDeviceDidChange() {
+        guard isRunning else { return }
+        if let newUID = try? AudioObjectID.readDefaultOutputDevice().readDeviceUID(), newUID == outputDeviceUID {
+            return
+        }
+
+        logger.info("Default output device changed; rebuilding live effect routing")
+        do {
+            try rebuildRoutingForDeviceSwitch()
+        } catch {
+            errorMessage = error.localizedDescription
+            logger.error("Failed to follow default output device change: \(error, privacy: .public)")
+            stop()
+        }
     }
 
     fileprivate func render(frameCount: UInt32, into outOutputData: UnsafeMutablePointer<AudioBufferList>) -> OSStatus {
@@ -291,45 +478,36 @@ final class LiveEffectHost: @unchecked Sendable {
         // scratch buffers — would leak. Every step below is individually guarded by validity
         // checks, so calling this on an already-clean instance is still a safe no-op.
         isRunning = false
+        outputDeviceMonitor.stopObserving()
 
-        if aggregateDeviceID.isValid {
-            if let deviceProcID {
-                var err = AudioDeviceStop(aggregateDeviceID, deviceProcID)
-                if err != noErr { logger.warning("Failed to stop aggregate device (status \(err))") }
-                err = AudioDeviceDestroyIOProcID(aggregateDeviceID, deviceProcID)
-                if err != noErr { logger.warning("Failed to destroy IO proc (status \(err))") }
-                self.deviceProcID = nil
-            }
-            let err = AudioHardwareDestroyAggregateDevice(aggregateDeviceID)
-            if err != noErr { logger.warning("Failed to destroy aggregate device (status \(err))") }
-            aggregateDeviceID = .unknown
-        }
-
-        if tapID.isValid {
-            let err = AudioHardwareDestroyProcessTap(tapID)
-            if err != noErr { logger.warning("Failed to destroy process tap (status \(err))") }
-            tapID = .unknown
-        }
+        tearDownRouting()
 
         if let audioUnit {
+            notifyWillDisposeAudioUnit()
             AudioUnitUninitialize(audioUnit)
             AudioComponentInstanceDispose(audioUnit)
         }
         audioUnit = nil
+        auConfiguredFormat = nil
+        currentEffect = nil
+        outputDeviceUID = nil
 
-        if let auOutputBuffers {
-            for buffer in auOutputBuffers {
-                buffer.mData?.deallocate()
+        freeScratchBuffers()
+    }
+
+    /// Notifies whoever owns the plugin UI window (see `AppCoordinator`) before the AudioUnit is
+    /// disposed, since the window's view holds a reference to it. The host's own callers on the
+    /// main actor run synchronously on the main thread; anything else (e.g. `deinit`) hops there
+    /// synchronously so the window is guaranteed closed before disposal.
+    private func notifyWillDisposeAudioUnit() {
+        guard let callback = onWillDisposeAudioUnit else { return }
+        if Thread.isMainThread {
+            MainActor.assumeIsolated { callback() }
+        } else {
+            DispatchQueue.main.sync {
+                MainActor.assumeIsolated { callback() }
             }
-            auOutputBuffers.unsafeMutablePointer.deallocate()
         }
-        if let auInputBuffers {
-            auInputBuffers.unsafeMutablePointer.deallocate()
-        }
-        auInputBuffers = nil
-        auOutputBuffers = nil
-        channelStorage.forEach { $0.deallocate() }
-        channelStorage = []
     }
 
     deinit { stop() }

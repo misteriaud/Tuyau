@@ -2,6 +2,32 @@ import XCTest
 import AudioToolbox
 @testable import Tuyau
 
+/// Records what `LiveEffectHost` asks of the default-output-device monitor, without changing the
+/// Mac's real default output device — switching it during a test run would hijack real system
+/// audio on whatever machine happens to be running the suite. Not `@MainActor` itself, matching
+/// the real `DefaultOutputDeviceMonitor`: a main-actor-isolated conformer to the nonisolated
+/// protocol trips cross-actor errors under Swift 6 strict concurrency.
+private final class FakeOutputDeviceMonitor: DefaultOutputDeviceChangeMonitoring {
+    private(set) var startCallCount = 0
+    private(set) var stopCallCount = 0
+    private var action: (@MainActor () -> Void)?
+
+    func startObserving(onChange: @escaping @MainActor () -> Void) {
+        startCallCount += 1
+        action = onChange
+    }
+
+    func stopObserving() {
+        stopCallCount += 1
+        action = nil
+    }
+
+    func trigger() {
+        guard let action else { return }
+        MainActor.assumeIsolated { action() }
+    }
+}
+
 /// Exercises the single-IOProc live-processing path end-to-end with the real tap and a real
 /// AudioUnit, headlessly. This replaced an AVAudioEngine + ring buffer design after measuring a
 /// clock-drift sawtooth pattern in the ring buffer's fill level (see git history) — these tests
@@ -59,6 +85,67 @@ final class LiveEffectHostTests: XCTestCase {
         XCTAssertFalse(host.isRunning)
 
         host.stop() // should be a no-op, not a crash/hang
+        XCTAssertFalse(host.isRunning)
+    }
+
+    func testStartObservesDefaultOutputDeviceChangesAndStopStopsObserving() {
+        let monitor = FakeOutputDeviceMonitor()
+        let host = LiveEffectHost(outputDeviceMonitor: monitor)
+        host.start(effect: auDelay)
+
+        XCTAssertTrue(host.isRunning)
+        XCTAssertNotNil(host.outputDeviceUID)
+        XCTAssertEqual(monitor.startCallCount, 1)
+
+        host.stop()
+
+        XCTAssertEqual(monitor.stopCallCount, 1)
+        XCTAssertNil(host.outputDeviceUID)
+    }
+
+    /// A notification that resolves to the same output device we're already routed to (a
+    /// duplicate notification, or a property change that didn't actually move the output) must
+    /// not tear down and rebuild working routing.
+    func testDuplicateDefaultOutputDeviceNotificationDoesNotRebuildRouting() {
+        let monitor = FakeOutputDeviceMonitor()
+        let host = LiveEffectHost(outputDeviceMonitor: monitor)
+        host.start(effect: auDelay)
+        XCTAssertTrue(host.isRunning)
+
+        monitor.trigger()
+
+        XCTAssertTrue(host.isRunning)
+        XCTAssertEqual(host.routingRebuildCount, 0)
+        host.stop()
+    }
+
+    /// The rebuild performed when following an output device change must keep the same AudioUnit
+    /// instance (so plugin parameters and an open plugin UI window survive) while replacing the
+    /// aggregate device/tap routing around it.
+    func testRebuildRoutingPreservesAudioUnitAndPluginState() throws {
+        let host = LiveEffectHost(outputDeviceMonitor: FakeOutputDeviceMonitor())
+        host.start(effect: auDelay)
+        XCTAssertTrue(host.isRunning)
+        let unitBefore = try XCTUnwrap(host.audioUnit)
+        let outputUIDBefore = host.outputDeviceUID
+
+        // Parameter 0 on Apple's Delay AU is Wet/Dry Mix — set a non-default value to prove the
+        // same AudioUnit instance (and its state) survives the rebuild, not a fresh one.
+        let configuredValue: AudioUnitParameterValue = 42
+        XCTAssertEqual(AudioUnitSetParameter(unitBefore, 0, kAudioUnitScope_Global, 0, configuredValue, 0), noErr)
+
+        try host.rebuildRoutingForDeviceSwitch()
+
+        XCTAssertTrue(host.isRunning)
+        XCTAssertEqual(host.routingRebuildCount, 1)
+        XCTAssertEqual(host.outputDeviceUID, outputUIDBefore)
+        let unitAfter = try XCTUnwrap(host.audioUnit)
+        XCTAssertEqual(unitAfter, unitBefore, "the hosted AudioUnit should survive a device switch")
+        var readBack: AudioUnitParameterValue = 0
+        XCTAssertEqual(AudioUnitGetParameter(unitAfter, 0, kAudioUnitScope_Global, 0, &readBack), noErr)
+        XCTAssertEqual(readBack, configuredValue, accuracy: 0.01, "plugin parameters should survive a device switch")
+
+        host.stop()
         XCTAssertFalse(host.isRunning)
     }
 
