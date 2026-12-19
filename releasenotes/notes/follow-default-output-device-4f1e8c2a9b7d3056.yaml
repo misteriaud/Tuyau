@@ -1,0 +1,7 @@
+---
+features:
+  - |
+    Tuyau now follows the system's default output device at runtime. Switching
+    outputs (for example, from MacBook speakers to headphones) automatically
+    rebuilds the live audio routing around the newly selected device while
+    keeping the loaded plugin, its parameters, and its window intact.
