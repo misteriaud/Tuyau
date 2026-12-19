@@ -45,6 +45,9 @@ You can run a single test class with `-only-testing:TuyauTests/LiveEffectHostTes
     `OfflinePluginRenderer` and `ToneGenerator` (test/diagnostic helpers).
   - `CoreAudio/` — `LiveEffectHost` (the live path) and `CoreAudioUtils`.
 - `Tests/TuyauTests/` — XCTest, one file per source type.
+- `releasenotes/` — [reno](https://github.com/openstack/reno) release notes: `config.yaml`
+  defines the `features`, `fixes`, and `other` sections plus the `reno new` template; per-PR
+  note files live in `releasenotes/notes/`.
 
 ## Architecture gotchas
 
@@ -86,6 +89,26 @@ feature must be tied to an issue:
 
 When asked to implement a change as an agent, check for a linked issue; if none exists, suggest
 opening one (or draft the issue text) before/alongside the code change.
+
+## Release notes (reno)
+
+Every PR with a noticeable user-facing change must add a new YAML file under
+`releasenotes/notes/` (filename `<slug>-<16 hex chars>.yaml`) so the change appears in the next
+release's notes:
+
+```sh
+pipx install reno   # or: pip install --user reno
+reno new my-change-slug
+reno lint           # validate before committing
+```
+
+- Allowed sections are `features`, `fixes`, and `other` (see `releasenotes/config.yaml`); delete
+  the ones you don't use and write a short, user-facing description.
+- CI (`.github/workflows/release-notes.yml`) runs `reno lint` and fails PRs that change
+  `Sources/` without adding a note. If the source change is not user-visible, apply the
+  `skip-release-notes` label; docs-only PRs don't need a note.
+- Never edit past notes or hand-write a changelog; reno groups notes by git tag and `reno
+  report` renders them for a release.
 
 ## Conventions
 

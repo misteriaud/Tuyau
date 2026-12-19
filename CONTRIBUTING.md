@@ -15,7 +15,8 @@ change discoverable and makes release notes meaningful.
    `fix/plugin-window-crash` or `feat/buffer-size-picker`.
 4. **Open a pull request** that references the issue — use `Fixes #123` / `Closes #123` (for
    bugs) or `Refs #123` (for features) in the PR description so the link is automatic. Describe
-   what changed and why, and note anything you could not verify.
+   what changed and why, and note anything you could not verify. If the change is noticeable to
+   users, add a release note file (see [Release notes](#release-notes)).
 5. **CI and review.** The release workflow builds on every tag; make sure the project builds and
    the test suite passes locally before requesting review.
 
@@ -49,6 +50,43 @@ The suite exercises real installed Audio Units and real Core Audio taps rather t
 takes a few minutes and is timing-sensitive. You need at least one AUv2 effect installed (Apple's
 built-in ones always work) and a real audio output device.
 
+## Release notes
+
+Tuyau uses [reno](https://github.com/openstack/reno) to collect release notes. **Every pull
+request that makes a noticeable user-facing change must add a note file** to
+`releasenotes/notes/`. Notes are gathered automatically into the next release's notes when a
+version tag is pushed — don't hand-edit a changelog or past release notes.
+
+Install reno and generate a note:
+
+```sh
+pipx install reno   # or: pip install --user reno
+reno new my-change-slug
+```
+
+This creates `releasenotes/notes/my-change-slug-<hash>.yaml` with a template listing the allowed
+sections (`features`, `fixes`, `other`). Delete the sections you don't need and replace the text
+with a short, user-facing description. For example:
+
+```yaml
+---
+features:
+  - |
+    Tuyau now follows the system default output device at runtime.
+```
+
+Useful checks:
+
+```sh
+reno lint           # validate all note files
+reno list           # preview which notes belong to which release
+reno report         # render release notes as RST
+```
+
+CI runs `reno lint` on every PR and requires a new note when `Sources/` changes. If those source
+changes are not user-visible (refactor, tests, build tweak), apply the `skip-release-notes` label
+to the PR instead. Docs-only PRs don't need a note.
+
 ## Guidelines
 
 - Target macOS 14.4+ and Swift 6 (strict concurrency). Match the existing style; there is no
@@ -61,7 +99,8 @@ built-in ones always work) and a real audio output device.
   mocking; only inject fakes where real system state would be harmful (global hot keys) or where
   `UserDefaults` can use an isolated suite.
 - Explain non-obvious workarounds in code comments with the symptom they avoid.
-- Update `README.md` if you add or change user-facing behavior.
+- Update `README.md` if you add or change user-facing behavior, and add a release note (see
+  above).
 
 ## Reporting bugs
 
