@@ -24,7 +24,7 @@ It lives entirely in the menu bar — no Dock icon, no main window cluttering yo
 
 ## Installation
 
-1. Download the latest `Tuyau-*.zip` from [Releases](../../releases), unzip it, and drag `Tuyau.app` to `/Applications`.
+1. Download the latest `Tuyau-*.dmg` from [Releases](../../releases), open it, and drag `Tuyau.app` onto the `Applications` folder shortcut.
 2. Launch it. Since the app isn't notarized, Gatekeeper will refuse to open it the first time — right-click the app in Finder and choose **Open**, then confirm. (Alternatively: `xattr -dr com.apple.quarantine /Applications/Tuyau.app`.)
 3. macOS will ask for permission to capture system audio — grant it in **System Settings → Privacy & Security**. Without this, no audio reaches the plugin.
 
