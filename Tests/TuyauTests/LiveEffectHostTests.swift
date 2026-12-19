@@ -10,9 +10,9 @@ import AudioToolbox
 private final class FakeOutputDeviceMonitor: DefaultOutputDeviceChangeMonitoring {
     private(set) var startCallCount = 0
     private(set) var stopCallCount = 0
-    private var action: (@MainActor () -> Void)?
+    private var action: (@MainActor @Sendable () -> Void)?
 
-    func startObserving(onChange: @escaping @MainActor () -> Void) {
+    func startObserving(onChange: @escaping @MainActor @Sendable () -> Void) {
         startCallCount += 1
         action = onChange
     }

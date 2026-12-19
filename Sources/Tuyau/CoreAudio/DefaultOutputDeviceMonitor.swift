@@ -9,20 +9,16 @@ import OSLog
 protocol DefaultOutputDeviceChangeMonitoring: AnyObject {
     /// Starts observing; `onChange` is invoked on the main actor whenever the system's default
     /// output device changes.
-    func startObserving(onChange: @escaping @MainActor () -> Void)
+    func startObserving(onChange: @escaping @MainActor @Sendable () -> Void)
     func stopObserving()
 }
 
 /// Wraps the Core Audio property listener for the default output device. The listener block is
 /// registered on the main queue, so the callback lands on the main actor — matching how the rest
 /// of the app touches the Core Audio session.
-///
-/// Marked `@unchecked Sendable` because the (sendable) listener block captures `self`; all
-/// mutable state is only touched from the main queue.
-final class DefaultOutputDeviceMonitor: DefaultOutputDeviceChangeMonitoring, @unchecked Sendable {
+final class DefaultOutputDeviceMonitor: DefaultOutputDeviceChangeMonitoring {
     private let logger = Logger(subsystem: "Tuyau", category: "DefaultOutputDeviceMonitor")
     private var listenerBlock: AudioObjectPropertyListenerBlock?
-    private var action: (@MainActor () -> Void)?
 
     private var propertyAddress: AudioObjectPropertyAddress {
         AudioObjectPropertyAddress(
@@ -32,14 +28,16 @@ final class DefaultOutputDeviceMonitor: DefaultOutputDeviceChangeMonitoring, @un
         )
     }
 
-    func startObserving(onChange: @escaping @MainActor () -> Void) {
+    func startObserving(onChange: @escaping @MainActor @Sendable () -> Void) {
         stopObserving()
-        action = onChange
 
-        let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+        // Capture `onChange` directly rather than `self`: the block is @Sendable, and capturing
+        // the non-Sendable monitor object here trips Swift 6's region isolation on Xcode 16.4
+        // ("sending 'self' risks causing data races") when used from the main-actor closure.
+        let block: AudioObjectPropertyListenerBlock = { _, _ in
             // Delivered on the main queue (registered on DispatchQueue.main below).
             MainActor.assumeIsolated {
-                self?.action?()
+                onChange()
             }
         }
         listenerBlock = block
@@ -49,7 +47,6 @@ final class DefaultOutputDeviceMonitor: DefaultOutputDeviceChangeMonitoring, @un
         if status != noErr {
             logger.warning("Failed to observe default output device changes (status \(status))")
             listenerBlock = nil
-            action = nil
         }
     }
 
@@ -61,7 +58,6 @@ final class DefaultOutputDeviceMonitor: DefaultOutputDeviceChangeMonitoring, @un
             logger.warning("Failed to remove default output device listener (status \(status))")
         }
         self.listenerBlock = nil
-        action = nil
     }
 
     deinit { stopObserving() }
