@@ -45,6 +45,8 @@ You can run a single test class with `-only-testing:TuyauTests/LiveEffectHostTes
     `OfflinePluginRenderer` and `ToneGenerator` (test/diagnostic helpers).
   - `CoreAudio/` — `LiveEffectHost` (the live path) and `CoreAudioUtils`.
 - `Tests/TuyauTests/` — XCTest, one file per source type.
+- `scripts/build-dmg.sh` — builds the release `.dmg` installer (app + `/Applications`
+  symlink); run with `scripts/build-dmg.sh <app> <out.dmg> [volume-name]`.
 - `releasenotes/` — [reno](https://github.com/openstack/reno) release notes: `config.yaml`
   defines the `features`, `fixes`, and `other` sections plus the `reno new` template; per-PR
   note files live in `releasenotes/notes/`.

@@ -1,0 +1,6 @@
+---
+features:
+  - |
+    Tuyau is now distributed as a `.dmg` disk image with the classic
+    drag-and-drop layout: open the image and drag Tuyau onto the Applications
+    folder shortcut to install it.
