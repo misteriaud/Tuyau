@@ -1,0 +1,20 @@
+---
+encoding: utf-8
+# Sections available in release note YAML files, in the order they are rendered.
+sections:
+  - [features, New Features]
+  - [fixes, Bug Fixes]
+  - [other, Other Notes]
+# Template used by `reno new <slug>` — only the sections above, so unused
+# sections can simply be deleted from the generated file.
+template: |
+  ---
+  features:
+    - |
+      Describe the new user-visible feature here. Delete this section if unused.
+  fixes:
+    - |
+      Describe the user-visible bug fix here. Delete this section if unused.
+  other:
+    - |
+      Describe any other user-visible change here. Delete this section if unused.
